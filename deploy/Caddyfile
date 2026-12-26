@@ -1,0 +1,20 @@
+# Caddy 自动 HTTPS 反向代理配置（管理后台与核心 API 强制 HTTPS）
+# 将 admin.vpn.example.com 替换为你的实际管理域名
+
+admin.vpn.example.com {
+    encode zstd gzip
+
+    header {
+        Strict-Transport-Security "max-age=63072000; includeSubDomains; preload"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "no-referrer"
+    }
+
+    # 反向代理至本机回环监听的 Fastify 控制中心服务
+    reverse_proxy https://127.0.0.1:8443 {
+        transport http {
+            tls_insecure_skip_verify
+        }
+    }
+}

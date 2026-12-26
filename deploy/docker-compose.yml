@@ -1,0 +1,43 @@
+# 生产服务器 Docker Compose 一键部署模板（适用于你的洛杉矶服务器）
+# 用法:
+#   1. 修改下方 ADMIN_DOMAIN 和 VPN_ADMIN_PASS
+#   2. 执行: docker compose up -d
+
+services:
+  vpn-server:
+    image: jitongyu0607/vpn:latest
+    container_name: wg-vpn-server
+    restart: unless-stopped
+    environment:
+      APP_ROLE: server
+      VPN_BIND_HOST: 0.0.0.0
+      VPN_HTTPS_PORT: 8443
+      VPN_ADMIN_USER: admin
+      VPN_ADMIN_PASS: ${VPN_ADMIN_PASS:-ChangeMe@2026}
+    volumes:
+      - ./vpn-data:/app/data
+    networks:
+      - vpn-internal
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: wg-vpn-caddy
+    restart: unless-stopped
+    depends_on:
+      - vpn-server
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      ADMIN_DOMAIN: ${ADMIN_DOMAIN:-admin.example.com}
+    command: >
+      sh -c 'printf "%s {\n  encode zstd gzip\n  reverse_proxy https://vpn-server:8443 {\n    transport http {\n      tls_insecure_skip_verify\n    }\n  }\n}\n" "$$ADMIN_DOMAIN" > /etc/caddy/Caddyfile && caddy run --config /etc/caddy/Caddyfile --adapter caddyfile'
+    volumes:
+      - ./caddy-data:/data
+      - ./caddy-config:/config
+    networks:
+      - vpn-internal
+
+networks:
+  vpn-internal:
+    driver: bridge

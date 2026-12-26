@@ -1,0 +1,542 @@
+<Window x:Class="VpnClient.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
+        Title="极速安全 VPN"
+        Height="620" Width="880"
+        MinHeight="560" MinWidth="760"
+        WindowStyle="None"
+        ResizeMode="CanResize"
+        WindowStartupLocation="CenterScreen"
+        Background="{StaticResource MainCanvasBg}"
+        Foreground="{StaticResource TextDark}">
+
+    <shell:WindowChrome.WindowChrome>
+        <shell:WindowChrome CaptionHeight="0" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="10"/>
+    </shell:WindowChrome.WindowChrome>
+
+    <Border BorderBrush="#DCDCE8" BorderThickness="1">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="40"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+
+            <!-- ==================== 顶部无边框自定义标题栏 (置顶 / 最小化 / 最大化 / 关闭) ==================== -->
+            <Border Grid.Row="0" Background="{StaticResource TitleBarBg}" MouseLeftButtonDown="TitleBar_MouseLeftButtonDown">
+                <DockPanel LastChildFill="False">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="0,0,6,0" VerticalAlignment="Center">
+                        <!-- 置顶按钮 Pin -->
+                        <Button x:Name="BtnPin" Style="{StaticResource TitleBarButtonStyle}" ToolTip="窗口置顶" Click="BtnPin_Click">
+                            <Path x:Name="PinIconPath" Stroke="#373A47" StrokeThickness="1.5"
+                                  Data="M 5,2 L 11,2 L 11,4 L 10,5 L 10,9 L 12,11 L 12,12 L 8,12 L 8,17 L 8,12 L 4,12 L 4,11 L 6,9 L 6,5 L 5,4 Z"/>
+                        </Button>
+                        <!-- 最小化 -->
+                        <Button Style="{StaticResource TitleBarButtonStyle}" ToolTip="最小化" Click="BtnMinimize_Click">
+                            <Line X1="0" Y1="0" X2="12" Y2="0" Stroke="#373A47" StrokeThickness="1.5"/>
+                        </Button>
+                        <!-- 最大化/还原 -->
+                        <Button Style="{StaticResource TitleBarButtonStyle}" ToolTip="最大化" Click="BtnMaximize_Click">
+                            <Rectangle Width="12" Height="12" Stroke="#373A47" StrokeThickness="1.5" RadiusX="1.5" RadiusY="1.5"/>
+                        </Button>
+                        <!-- 关闭 -->
+                        <Button Style="{StaticResource CloseButtonStyle}" ToolTip="关闭" Click="BtnClose_Click">
+                            <Path Stroke="{Binding RelativeSource={RelativeSource AncestorType=Button}, Path=Foreground}"
+                                  StrokeThickness="1.5" Data="M 0,0 L 11,11 M 11,0 L 0,11"/>
+                        </Button>
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+
+            <!-- ==================== 下方主体区 ==================== -->
+            <Grid Grid.Row="1">
+                <!-- 1. 未登录时的简洁登录面板 -->
+                <Grid x:Name="LoginPanel" Visibility="Visible" Background="{StaticResource MainCanvasBg}">
+                    <Button Content="⚙" Width="34" Height="34" HorizontalAlignment="Right" VerticalAlignment="Top"
+                            Margin="0,14,18,0" Background="Transparent" Foreground="{StaticResource TextMuted}"
+                            BorderThickness="0" FontSize="16" Cursor="Hand" ToolTip="服务器地址设置"
+                            Click="BtnServerSetting_Click"/>
+
+                    <Border Width="370" VerticalAlignment="Center" HorizontalAlignment="Center"
+                            Background="{StaticResource CardBg}" BorderBrush="{StaticResource CardBorder}"
+                            BorderThickness="1" CornerRadius="20" Padding="32,30">
+                        <StackPanel>
+                            <Border Width="54" Height="54" CornerRadius="16" Background="#E0E5FC"
+                                    HorizontalAlignment="Center" Margin="0,0,0,14">
+                                <Path Data="M 12,2 L 22,6 L 22,13 C 22,19 17.5,23.5 12,25 C 6.5,23.5 2,19 2,13 L 2,6 Z"
+                                      Fill="{StaticResource AccentIndigo}" Stretch="Uniform" Width="24" Height="24"
+                                      HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+
+                            <TextBlock Text="登录账号" FontSize="21" FontWeight="Bold"
+                                       HorizontalAlignment="Center" Foreground="{StaticResource TextDark}"/>
+                            <TextBlock Text="登录后点击开始即可一键连接" FontSize="12.5"
+                                       HorizontalAlignment="Center" Foreground="{StaticResource TextSecondary}" Margin="0,5,0,22"/>
+
+                            <Border x:Name="LoginAlertBanner" Visibility="Collapsed"
+                                    Background="#FFE4E6" BorderBrush="#FDA4AF" BorderThickness="1"
+                                    CornerRadius="10" Padding="11,8" Margin="0,0,0,14">
+                                <TextBlock x:Name="LoginAlertText" Foreground="#BE123C" FontSize="12" TextWrapping="Wrap"/>
+                            </Border>
+
+                            <StackPanel x:Name="ServerUrlBox" Visibility="Collapsed" Margin="0,0,0,12">
+                                <TextBlock Text="服务器地址 (HTTPS)" FontSize="12" Foreground="{StaticResource TextSecondary}" Margin="0,0,0,5"/>
+                                <Border Background="White" BorderBrush="{StaticResource CardBorder}" BorderThickness="1" CornerRadius="8" Height="40">
+                                    <TextBox x:Name="TxtServerUrl" Padding="10,0" VerticalContentAlignment="Center" FontSize="13"
+                                             Background="Transparent" Foreground="{StaticResource TextDark}"
+                                             BorderThickness="0" Text="https://localhost:8443"/>
+                                </Border>
+                            </StackPanel>
+
+                            <TextBlock Text="账号" FontSize="12" Foreground="{StaticResource TextSecondary}" Margin="0,0,0,5"/>
+                            <Border Background="White" BorderBrush="{StaticResource CardBorder}" BorderThickness="1" CornerRadius="8" Height="42">
+                                <TextBox x:Name="TxtUsername" Padding="11,0" VerticalContentAlignment="Center" FontSize="13.5"
+                                         Background="Transparent" Foreground="{StaticResource TextDark}"
+                                         BorderThickness="0" Text="alice"/>
+                            </Border>
+
+                            <TextBlock Text="密码" FontSize="12" Foreground="{StaticResource TextSecondary}" Margin="0,14,0,5"/>
+                            <Border Background="White" BorderBrush="{StaticResource CardBorder}" BorderThickness="1" CornerRadius="8" Height="42">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="38"/>
+                                    </Grid.ColumnDefinitions>
+
+                                    <PasswordBox x:Name="TxtPassword" Grid.Column="0" Padding="11,0,4,0"
+                                                 VerticalContentAlignment="Center" FontSize="13.5"
+                                                 Background="Transparent" Foreground="{StaticResource TextDark}"
+                                                 BorderThickness="0" PasswordChanged="TxtPassword_PasswordChanged"
+                                                 KeyDown="LoginInput_KeyDown"/>
+
+                                    <TextBox x:Name="TxtPasswordPlain" Grid.Column="0" Padding="11,0,4,0"
+                                             Visibility="Collapsed" VerticalContentAlignment="Center" FontSize="13.5"
+                                             Background="Transparent" Foreground="{StaticResource TextDark}"
+                                             BorderThickness="0" TextChanged="TxtPasswordPlain_TextChanged"
+                                             KeyDown="LoginInput_KeyDown"/>
+
+                                    <Button x:Name="BtnToggleLoginPwd" Grid.Column="1" Background="Transparent"
+                                            BorderThickness="0" Cursor="Hand" Focusable="False"
+                                            ToolTip="显示/隐藏密码" Click="BtnToggleLoginPwd_Click">
+                                        <Button.Template>
+                                            <ControlTemplate TargetType="Button">
+                                                <Border Background="Transparent">
+                                                    <Path x:Name="LoginEyePath"
+                                                          Stroke="#7C8296" StrokeThickness="1.5" Fill="Transparent"
+                                                          Stretch="Uniform" Width="17" Height="13"
+                                                          HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                          Data="M 1,7 C 3.5,2.5 7,1 11,1 C 15,1 18.5,2.5 21,7 C 18.5,11.5 15,13 11,13 C 7,13 3.5,11.5 1,7 Z M 11,4 A 3,3 0 1 1 10.99,4 Z"/>
+                                                </Border>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="LoginEyePath" Property="Stroke" Value="#4C5FD5"/>
+                                                    </Trigger>
+                                                    <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource Self}}" Value="Visible">
+                                                        <Setter TargetName="LoginEyePath" Property="Stroke" Value="#4C5FD5"/>
+                                                        <Setter TargetName="LoginEyePath" Property="Data"
+                                                                Value="M 1,7 C 3.5,2.5 7,1 11,1 C 15,1 18.5,2.5 21,7 C 18.5,11.5 15,13 11,13 C 7,13 3.5,11.5 1,7 Z M 11,4 A 3,3 0 1 1 10.99,4 Z M 3,13 L 19,1"/>
+                                                    </DataTrigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Button.Template>
+                                    </Button>
+                                </Grid>
+                            </Border>
+
+                            <Button x:Name="BtnLogin" Content="登 录" Height="42" Margin="0,22,0,0"
+                                    Background="{StaticResource AccentIndigo}" Foreground="White"
+                                    FontSize="14.5" FontWeight="Bold" BorderThickness="0" Cursor="Hand"
+                                    Click="BtnLogin_Click">
+                                <Button.Template>
+                                    <ControlTemplate TargetType="Button">
+                                        <Border Background="{TemplateBinding Background}" CornerRadius="10">
+                                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        </Border>
+                                    </ControlTemplate>
+                                </Button.Template>
+                            </Button>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
+                <!-- 2. 已登录主布局：左侧导航栏 (主页 / 服务器 / 我的) + 右侧白底内容区 -->
+                <Grid x:Name="MainPanel" Visibility="Collapsed">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="84"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+
+                    <!-- 左侧导航栏 -->
+                    <Border Grid.Column="0" Background="{StaticResource SidebarBg}" BorderBrush="#E6E6F0" BorderThickness="0,0,1,0">
+                        <StackPanel Margin="0,18,0,0">
+                            <!-- 主页 -->
+                            <Button Background="Transparent" BorderThickness="0" Cursor="Hand" Margin="0,0,0,18"
+                                    Click="NavHome_Click">
+                                <Button.Template>
+                                    <ControlTemplate TargetType="Button">
+                                        <StackPanel HorizontalAlignment="Center">
+                                            <Border x:Name="NavHomePill" Width="54" Height="32" CornerRadius="16"
+                                                    Background="{StaticResource SidebarActivePill}">
+                                                <Path Data="M 10,2 L 2,9 L 4.5,9 L 4.5,17 L 8.5,17 L 8.5,12 L 11.5,12 L 11.5,17 L 15.5,17 L 15.5,9 L 18,9 Z"
+                                                      Fill="#3B4254" Stretch="Uniform" Width="17" Height="17"
+                                                      HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            </Border>
+                                            <TextBlock Text="主页" FontSize="12.5" Foreground="{StaticResource TextDark}"
+                                                       HorizontalAlignment="Center" Margin="0,5,0,0"/>
+                                        </StackPanel>
+                                    </ControlTemplate>
+                                </Button.Template>
+                            </Button>
+
+                            <!-- 服务器 -->
+                            <Button x:Name="BtnNavServers" Background="Transparent" BorderThickness="0" Cursor="Hand" Margin="0,0,0,18"
+                                    Click="NavServers_Click">
+                                <Button.Template>
+                                    <ControlTemplate TargetType="Button">
+                                        <StackPanel HorizontalAlignment="Center">
+                                            <Border Width="54" Height="32" CornerRadius="16"
+                                                    Background="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}">
+                                                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+                                                    <Border Width="18" Height="7" CornerRadius="2" Background="#464B59" Margin="0,0,0,2.5">
+                                                        <Ellipse Width="2.5" Height="2.5" Fill="White" HorizontalAlignment="Left" Margin="3,0,0,0"/>
+                                                    </Border>
+                                                    <Border Width="18" Height="7" CornerRadius="2" Background="#464B59">
+                                                        <Ellipse Width="2.5" Height="2.5" Fill="White" HorizontalAlignment="Left" Margin="3,0,0,0"/>
+                                                    </Border>
+                                                </StackPanel>
+                                            </Border>
+                                            <TextBlock Text="服务器" FontSize="12.5" Foreground="{StaticResource TextDark}"
+                                                       HorizontalAlignment="Center" Margin="0,5,0,0"/>
+                                        </StackPanel>
+                                    </ControlTemplate>
+                                </Button.Template>
+                            </Button>
+
+                            <!-- 我的 -->
+                            <Button x:Name="BtnNavProfile" Background="Transparent" BorderThickness="0" Cursor="Hand"
+                                    Click="NavProfile_Click">
+                                <Button.Template>
+                                    <ControlTemplate TargetType="Button">
+                                        <StackPanel HorizontalAlignment="Center">
+                                            <Border Width="54" Height="32" CornerRadius="16"
+                                                    Background="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}">
+                                                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+                                                    <Ellipse Width="8" Height="8" Fill="#464B59" Margin="0,0,0,2"/>
+                                                    <Path Data="M 0,7 C 0,3 3,1 8,1 C 13,1 16,3 16,7 Z" Fill="#464B59" Width="16" Height="7" Stretch="Fill"/>
+                                                </StackPanel>
+                                            </Border>
+                                            <TextBlock Text="我的" FontSize="12.5" Foreground="{StaticResource TextDark}"
+                                                       HorizontalAlignment="Center" Margin="0,5,0,0"/>
+                                        </StackPanel>
+                                    </ControlTemplate>
+                                </Button.Template>
+                            </Button>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Fix: NavHome also uses Tag binding so active pill switches cleanly across all 3 tabs -->
+                    <Border Grid.Column="0" VerticalAlignment="Top" Margin="0,18,0,0" Height="56" Background="{StaticResource SidebarBg}">
+                        <Button x:Name="BtnNavHome" Background="Transparent" BorderThickness="0" Cursor="Hand" Click="NavHome_Click">
+                            <Button.Template>
+                                <ControlTemplate TargetType="Button">
+                                    <StackPanel HorizontalAlignment="Center">
+                                        <Border Width="54" Height="32" CornerRadius="16"
+                                                Background="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}">
+                                            <Path Data="M 10,2 L 2,9 L 4.5,9 L 4.5,17 L 8.5,17 L 8.5,12 L 11.5,12 L 11.5,17 L 15.5,17 L 15.5,9 L 18,9 Z"
+                                                  Fill="#3B4254" Stretch="Uniform" Width="17" Height="17"
+                                                  HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        </Border>
+                                        <TextBlock Text="主页" FontSize="12.5" Foreground="{StaticResource TextDark}"
+                                                   HorizontalAlignment="Center" Margin="0,5,0,0"/>
+                                    </StackPanel>
+                                </ControlTemplate>
+                            </Button.Template>
+                        </Button>
+                    </Border>
+
+                    <!-- ==================== 右侧三页内容容器 ==================== -->
+                    <Grid Grid.Column="1" Background="{StaticResource MainCanvasBg}">
+
+                        <!-- 顶部运行提示条（断线重连/维护提示，无异常时隐藏） -->
+                        <Border x:Name="RuntimeBanner" Visibility="Collapsed" VerticalAlignment="Top"
+                                HorizontalAlignment="Center" Margin="0,14,0,0" Panel.ZIndex="10"
+                                Background="#FEF3C7" BorderBrush="#F59E0B" BorderThickness="1"
+                                CornerRadius="10" Padding="14,7">
+                            <TextBlock x:Name="TxtRuntimeBanner" Foreground="#92400E" FontSize="12"/>
+                        </Border>
+
+                        <!-- ==================== TAB 1: 主页 (1:1 还原目标截图设计) ==================== -->
+                        <Grid x:Name="HomePage" Visibility="Visible">
+                            <!-- 右上角状态胶囊：● WireGuard 隧道 ▾ -->
+                            <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,16,20,0"
+                                    Background="#EAEAF2" CornerRadius="15" Padding="13,6" Cursor="Hand"
+                                    MouseLeftButtonUp="TunnelPill_Click" ToolTip="点击查看当前公网出口 IP 与防泄漏状态">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Ellipse x:Name="StatusDot" Width="7" Height="7" Fill="#3B82F6" Margin="0,0,7,0"/>
+                                    <TextBlock x:Name="TxtTunnelBadge" Text="系统隧道" FontSize="12" Foreground="#2C2F3A"/>
+                                    <Path Data="M 0,0 L 4,4 L 8,0" Stroke="#4B5060" StrokeThickness="1.3"
+                                          VerticalAlignment="Center" Margin="6,2,0,0"/>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- 中央大圆播放/停止按钮 + 已断开/点击连接 + 底部当前节点卡片 -->
+                            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="0,12,0,0">
+                                <!-- 中央大圆按钮 -->
+                                <Button x:Name="BtnPrimaryAction" Width="172" Height="172" Cursor="Hand"
+                                        HorizontalAlignment="Center" Click="BtnPrimaryAction_Click">
+                                    <Button.Template>
+                                        <ControlTemplate TargetType="Button">
+                                            <Grid>
+                                                <Ellipse x:Name="CircleBg" Fill="#F1F1F8" Stroke="#E6E6F0" StrokeThickness="1">
+                                                    <Ellipse.Effect>
+                                                        <DropShadowEffect Color="#221E3A" BlurRadius="26" ShadowDepth="6" Opacity="0.09"/>
+                                                    </Ellipse.Effect>
+                                                </Ellipse>
+                                                <!-- 未连接时：黑色实心播放三角形 ▶ -->
+                                                <Path x:Name="PlayIcon" Visibility="Visible"
+                                                      Data="M 0,0 L 28,17 L 0,34 Z" Fill="#16181F"
+                                                      HorizontalAlignment="Center" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                                            </Grid>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="CircleBg" Property="Fill" Value="#E8E8F4"/>
+                                                </Trigger>
+                                                <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource Self}}" Value="Connected">
+                                                    <Setter TargetName="CircleBg" Property="Fill" Value="#E9ECFD"/>
+                                                    <Setter TargetName="CircleBg" Property="Stroke" Value="#4C5FD5"/>
+                                                    <Setter TargetName="CircleBg" Property="StrokeThickness" Value="2"/>
+                                                    <Setter TargetName="PlayIcon" Property="Data" Value="M 0,0 L 24,0 L 24,24 L 0,24 Z"/>
+                                                    <Setter TargetName="PlayIcon" Property="Fill" Value="#4C5FD5"/>
+                                                    <Setter TargetName="PlayIcon" Property="Margin" Value="0"/>
+                                                </DataTrigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Button.Template>
+                                </Button>
+
+                                <!-- 状态主标题与副标题 -->
+                                <TextBlock x:Name="TxtConnStatus" Text="已断开" FontSize="24" FontWeight="Normal"
+                                           Foreground="#181A20" HorizontalAlignment="Center" Margin="0,20,0,7"/>
+                                <TextBlock x:Name="TxtConnSubtitle" Text="点击连接" FontSize="13.5"
+                                           Foreground="#3F4350" HorizontalAlignment="Center" Margin="0,0,0,34"/>
+
+                                <!-- 底部当前节点卡片 -->
+                                <Border Width="516" Background="{StaticResource CardBg}"
+                                        BorderBrush="{StaticResource CardBorder}" BorderThickness="1"
+                                        CornerRadius="20" Padding="24,18">
+                                    <StackPanel>
+                                        <!-- 当前节点 > -->
+                                        <StackPanel Orientation="Horizontal" Cursor="Hand"
+                                                    Background="Transparent" MouseLeftButtonUp="CurrentNodeCard_Click">
+                                            <TextBlock Text="当前节点" FontSize="13" Foreground="#4A4E5D"/>
+                                            <Path Data="M 0,0 L 4.5,4.5 L 0,9" Stroke="#4A4E5D" StrokeThickness="1.4"
+                                                  VerticalAlignment="Center" Margin="8,1,0,0"/>
+                                        </StackPanel>
+
+                                        <!-- 国旗图标 + 节点名称 + 右侧绿色延迟 -->
+                                        <DockPanel Margin="0,12,0,16" Cursor="Hand" Background="Transparent"
+                                                   MouseLeftButtonUp="CurrentNodeCard_Click">
+                                            <!-- 矢量国旗徽章 -->
+                                            <Border x:Name="HomeFlagBox" DockPanel.Dock="Left" Width="28" Height="20"
+                                                    CornerRadius="4" Background="White" BorderBrush="#E2E4EC" BorderThickness="1"
+                                                    VerticalAlignment="Center" Margin="0,0,12,0">
+                                                <Grid>
+                                                    <Ellipse x:Name="HomeJapanSun" Width="9" Height="9" Fill="#DC2626"
+                                                             HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                    <TextBlock x:Name="HomeFlagCode" Text="HK" Visibility="Collapsed"
+                                                               FontSize="9.5" FontWeight="Bold" Foreground="White"
+                                                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                </Grid>
+                                            </Border>
+
+                                            <TextBlock x:Name="TxtHomeLatency" DockPanel.Dock="Right" Text="-- ms"
+                                                       FontSize="14.5" FontWeight="SemiBold" Foreground="{StaticResource LatencyGreen}"
+                                                       VerticalAlignment="Center"/>
+
+                                            <TextBlock x:Name="TxtHomeNodeName" Text="正在同步节点..."
+                                                       FontSize="19" Foreground="#181A20" VerticalAlignment="Center"
+                                                       TextTrimming="CharacterEllipsis"/>
+                                        </DockPanel>
+
+                                        <!-- 规则 | 全局 分段切换开关 -->
+                                        <Border Height="40" CornerRadius="10" Background="{StaticResource SegmentTrackBg}">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+
+                                                <Border x:Name="SegRuleBg" Grid.Column="0" CornerRadius="10"
+                                                        Background="Transparent" Cursor="Hand"
+                                                        MouseLeftButtonUp="SegRule_Click">
+                                                    <TextBlock x:Name="SegRuleText" Text="规则" FontSize="13.5"
+                                                               Foreground="#262934" HorizontalAlignment="Center"
+                                                               VerticalAlignment="Center"/>
+                                                </Border>
+
+                                                <Border x:Name="SegGlobalBg" Grid.Column="1" CornerRadius="10"
+                                                        Background="{StaticResource AccentIndigo}" Cursor="Hand"
+                                                        MouseLeftButtonUp="SegGlobal_Click">
+                                                    <TextBlock x:Name="SegGlobalText" Text="全局" FontSize="13.5"
+                                                               FontWeight="Bold" Foreground="White"
+                                                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                </Border>
+                                            </Grid>
+                                        </Border>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </Grid>
+
+                        <!-- ==================== TAB 2: 服务器节点列表 ==================== -->
+                        <Grid x:Name="ServersPage" Visibility="Collapsed" Margin="34,26,34,26">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="*"/>
+                            </Grid.RowDefinitions>
+
+                            <DockPanel Grid.Row="0" Margin="0,0,0,16">
+                                <StackPanel>
+                                    <TextBlock Text="服务器节点" FontSize="20" FontWeight="Bold" Foreground="{StaticResource TextDark}"/>
+                                    <TextBlock Text="点击任意地区线路即可切换" FontSize="12.5" Foreground="{StaticResource TextSecondary}" Margin="0,3,0,0"/>
+                                </StackPanel>
+
+                                <Button x:Name="BtnPingAll" Content="↻ 一键测速" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                        Padding="14,7" Background="#EEF0FD" Foreground="{StaticResource AccentIndigo}"
+                                        FontWeight="SemiBold" BorderThickness="0" Cursor="Hand" Click="BtnRefreshNodes_Click">
+                                    <Button.Template>
+                                        <ControlTemplate TargetType="Button">
+                                            <Border Background="{TemplateBinding Background}" CornerRadius="10" Padding="{TemplateBinding Padding}">
+                                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            </Border>
+                                        </ControlTemplate>
+                                    </Button.Template>
+                                </Button>
+                            </DockPanel>
+
+                            <ListBox x:Name="LstNodes" Grid.Row="1"
+                                     Background="Transparent" BorderThickness="0"
+                                     HorizontalContentAlignment="Stretch"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                     SelectionChanged="LstNodes_SelectionChanged">
+                                <ListBox.ItemContainerStyle>
+                                    <Style TargetType="ListBoxItem">
+                                        <Setter Property="Padding" Value="0"/>
+                                        <Setter Property="Margin" Value="0,0,0,10"/>
+                                        <Setter Property="Cursor" Value="Hand"/>
+                                        <Setter Property="Template">
+                                            <Setter.Value>
+                                                <ControlTemplate TargetType="ListBoxItem">
+                                                    <ContentPresenter/>
+                                                </ControlTemplate>
+                                            </Setter.Value>
+                                        </Setter>
+                                    </Style>
+                                </ListBox.ItemContainerStyle>
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Padding="18,14" CornerRadius="14"
+                                                Background="{Binding CardBackgroundBrush}"
+                                                BorderBrush="{Binding CardBorderBrush}" BorderThickness="1.5">
+                                            <DockPanel>
+                                                <Border DockPanel.Dock="Left" Width="30" Height="21" CornerRadius="4"
+                                                        Background="{Binding FlagBackground}" BorderBrush="#E2E4EC" BorderThickness="1"
+                                                        VerticalAlignment="Center" Margin="0,0,14,0">
+                                                    <Grid>
+                                                        <Ellipse Visibility="{Binding JapanCircleVisibility}" Width="9" Height="9"
+                                                                 Fill="#DC2626" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                        <TextBlock Visibility="{Binding BadgeCodeVisibility}" Text="{Binding FlagShortText}"
+                                                                   FontSize="9.5" FontWeight="Bold" Foreground="White"
+                                                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                    </Grid>
+                                                </Border>
+
+                                                <TextBlock DockPanel.Dock="Right" Text="{Binding DisplayLatency}"
+                                                           Foreground="{Binding LatencyBrush}" FontWeight="SemiBold"
+                                                           FontSize="14" VerticalAlignment="Center"/>
+
+                                                <StackPanel VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding Name}" FontSize="15" FontWeight="SemiBold" Foreground="#181A20"/>
+                                                    <TextBlock Text="{Binding SubMetaText}" FontSize="12" Foreground="#6E7385" Margin="0,2,0,0"/>
+                                                </StackPanel>
+                                            </DockPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </Grid>
+
+                        <!-- ==================== TAB 3: 我的 (账号与偏好设置) ==================== -->
+                        <ScrollViewer x:Name="ProfilePage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                            <StackPanel Margin="34,26,34,26" MaxWidth="560" HorizontalAlignment="Left">
+                                <TextBlock Text="我的账号" FontSize="20" FontWeight="Bold" Foreground="{StaticResource TextDark}" Margin="0,0,0,16"/>
+
+                                <!-- 账号与出口卡片 -->
+                                <Border Background="{StaticResource CardBg}" BorderBrush="{StaticResource CardBorder}"
+                                        BorderThickness="1" CornerRadius="16" Padding="20,18" Margin="0,0,0,16">
+                                    <StackPanel>
+                                        <DockPanel>
+                                            <Border Width="44" Height="44" CornerRadius="22" Background="#DFE4FC" Margin="0,0,14,0">
+                                                <TextBlock Text="👤" FontSize="19" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            </Border>
+                                            <Button Content="退出登录" DockPanel.Dock="Right" VerticalAlignment="Center"
+                                                    Padding="14,7" Background="#FFE4E6" Foreground="#BE123C"
+                                                    BorderThickness="0" Cursor="Hand" Click="BtnLogout_Click">
+                                                <Button.Template>
+                                                    <ControlTemplate TargetType="Button">
+                                                        <Border Background="{TemplateBinding Background}" CornerRadius="8" Padding="{TemplateBinding Padding}">
+                                                            <ContentPresenter/>
+                                                        </Border>
+                                                    </ControlTemplate>
+                                                </Button.Template>
+                                            </Button>
+                                            <StackPanel VerticalAlignment="Center">
+                                                <TextBlock x:Name="TxtUserWelcome" Text="alice" FontSize="16" FontWeight="Bold" Foreground="{StaticResource TextDark}"/>
+                                                <TextBlock x:Name="TxtEgressIp" Text="当前出口 IP: 检测中..." FontSize="12.5" Foreground="{StaticResource TextSecondary}" Margin="0,3,0,0"/>
+                                            </StackPanel>
+                                        </DockPanel>
+                                        <TextBlock x:Name="TxtIpv6Notice" Text="IPv6 防护状态正常" FontSize="12"
+                                                   Foreground="{StaticResource LatencyGreen}" Margin="0,12,0,0"/>
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- 偏好开关卡片 -->
+                                <Border Background="{StaticResource CardBg}" BorderBrush="{StaticResource CardBorder}"
+                                        BorderThickness="1" CornerRadius="16" Padding="20,18" Margin="0,0,0,16">
+                                    <StackPanel>
+                                        <TextBlock Text="连接设置" FontSize="14" FontWeight="Bold" Foreground="{StaticResource TextDark}" Margin="0,0,0,14"/>
+                                        <CheckBox x:Name="ChkAutoReconnect" Content="网络波动断线时自动重连" Foreground="{StaticResource TextDark}"
+                                                  FontSize="13.5" Margin="0,0,0,12" Click="Prefs_Clicked"/>
+                                        <CheckBox x:Name="ChkStartup" Content="开机自动启动客户端" Foreground="{StaticResource TextDark}"
+                                                  FontSize="13.5" Margin="0,0,0,12" Click="ChkStartup_Click"/>
+                                        <CheckBox x:Name="ChkIpv6Block" Content="启用非隧道 IPv6 流量防泄漏保护" Foreground="{StaticResource TextDark}"
+                                                  FontSize="13.5" Click="Prefs_Clicked"/>
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- 安全操作卡片 -->
+                                <Border Background="{StaticResource CardBg}" BorderBrush="{StaticResource CardBorder}"
+                                        BorderThickness="1" CornerRadius="16" Padding="20,18">
+                                    <StackPanel>
+                                        <TextBlock Text="账号安全" FontSize="14" FontWeight="Bold" Foreground="{StaticResource TextDark}" Margin="0,0,0,14"/>
+                                        <StackPanel Orientation="Horizontal">
+                                            <Button Content="登录设备管理" Padding="16,9" Margin="0,0,12,0"
+                                                    Background="White" Foreground="{StaticResource TextDark}"
+                                                    BorderBrush="{StaticResource CardBorder}" BorderThickness="1"
+                                                    Cursor="Hand" Click="BtnDevices_Click"/>
+                                            <Button Content="修改登录密码" Padding="16,9"
+                                                    Background="White" Foreground="{StaticResource TextDark}"
+                                                    BorderBrush="{StaticResource CardBorder}" BorderThickness="1"
+                                                    Cursor="Hand" Click="BtnPassword_Click"/>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </ScrollViewer>
+
+                    </Grid>
+                </Grid>
+            </Grid>
+        </Grid>
+    </Border>
+</Window>

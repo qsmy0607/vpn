@@ -1,0 +1,13 @@
+node_modules
+**/node_modules
+packages/*/dist
+data
+publish
+client-windows
+.git
+.github
+*.db
+*.db-wal
+*.db-shm
+*.log
+.env

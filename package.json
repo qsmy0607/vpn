@@ -1,0 +1,20 @@
+{
+  "name": "wg-multi-node-vpn",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Self-hosted multi-node WireGuard VPN system (Phase 1)",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace=@vpn/shared && npm run build --workspace=@vpn/node-agent && npm run build --workspace=@vpn/admin-web && npm run build --workspace=@vpn/server",
+    "demo": "tsx packages/server/src/demo.ts",
+    "dev:server": "npm run dev --workspace=@vpn/server",
+    "dev:admin": "npm run dev --workspace=@vpn/admin-web",
+    "dev:agents": "npm run dev:mock-cluster --workspace=@vpn/node-agent",
+    "test": "npm run test --workspaces --if-present"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  }
+}

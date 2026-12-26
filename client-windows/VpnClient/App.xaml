@@ -1,0 +1,65 @@
+<Application x:Class="VpnClient.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             StartupUri="MainWindow.xaml">
+    <Application.Resources>
+        <!-- Reference Light Lavender-Indigo Palette -->
+        <SolidColorBrush x:Key="TitleBarBg" Color="#EBEAF5"/>
+        <SolidColorBrush x:Key="SidebarBg" Color="#F2F2F8"/>
+        <SolidColorBrush x:Key="SidebarActivePill" Color="#C2CBF8"/>
+        <SolidColorBrush x:Key="MainCanvasBg" Color="#FFFFFF"/>
+        <SolidColorBrush x:Key="CardBg" Color="#F4F4F8"/>
+        <SolidColorBrush x:Key="CardBorder" Color="#E6E6F0"/>
+        <SolidColorBrush x:Key="SegmentTrackBg" Color="#E3E4ED"/>
+        <SolidColorBrush x:Key="AccentIndigo" Color="#4C5FD5"/>
+        <SolidColorBrush x:Key="AccentIndigoHover" Color="#3E50C2"/>
+        <SolidColorBrush x:Key="TextDark" Color="#1C1E26"/>
+        <SolidColorBrush x:Key="TextSecondary" Color="#5E6373"/>
+        <SolidColorBrush x:Key="TextMuted" Color="#8C91A2"/>
+        <SolidColorBrush x:Key="LatencyGreen" Color="#249F46"/>
+        <SolidColorBrush x:Key="LatencyAmber" Color="#D97706"/>
+        <SolidColorBrush x:Key="DangerRed" Color="#E11D48"/>
+
+        <!-- Clean Flat Icon Window Control Button -->
+        <Style x:Key="TitleBarButtonStyle" TargetType="Button">
+            <Setter Property="Width" Value="40"/>
+            <Setter Property="Height" Value="34"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Foreground" Value="#373A47"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="6">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#DCDCEB"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="CloseButtonStyle" TargetType="Button" BasedOn="{StaticResource TitleBarButtonStyle}">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="Transparent" CornerRadius="6">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#EF4444"/>
+                                <Setter Property="Foreground" Value="White"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Application.Resources>
+</Application>
