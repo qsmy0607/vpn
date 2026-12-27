@@ -8,6 +8,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../VpnClient/Services/ClientLog.cs" />
+    <Compile Include="../VpnClient/Services/DesktopUpdate.cs" />
     <Compile Include="../VpnClient/Models/ApiModels.cs" />
   </ItemGroup>
 </Project>

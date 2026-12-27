@@ -5,6 +5,18 @@ using VpnClient.Models;
 using VpnClient.Services;
 
 static void Check(bool ok) { if (!ok) throw new Exception("Log assertion failed"); }
+var sample = new byte[] { 1, 2, 3 };
+var manifest = JsonSerializer.Serialize(new {version="1.1.10", size=3, sha256=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(sample))});
+Check(DesktopUpdate.Parse(manifest, new Version("1.1.10.0")) == null);
+Check(DesktopUpdate.Parse(manifest, new Version("1.2.0")) == null);
+var update = DesktopUpdate.Parse(manifest, new Version("1.1.9.0"))!;
+await update.VerifyAsync(new MemoryStream(sample));
+foreach (var bad in new[]{new byte[3],new byte[2]})
+{
+    try { await update.VerifyAsync(new MemoryStream(bad)); throw new Exception("Invalid package accepted"); }
+    catch (InvalidDataException) { }
+}
+Console.WriteLine("PASS: update version, rollback, hash and size checks");
 var node = new ClientNodeItem { Host = "sg1.vpn.example.com", OnlineStatus = "online" };
 Check(node.IsExample && !node.IsAvailable && !node.UnavailableMessage.Contains("WireGuard"));
 node.Host = "203.0.113.10";

@@ -152,6 +152,11 @@ async function runAcceptanceSuite(): Promise<void> {
     assert.match((await app.inject('/downloads/portal.js')).body, /auth\/register/);
     const archive = await app.inject('/downloads/Lantu-Windows-x64.msi');
     assert.equal(archive.rawPayload.subarray(0,4).toString('hex'), 'd0cf11e0');
+    const update = await app.inject('/downloads/windows.json');
+    assert.equal(update.headers['cache-control'], 'no-store');
+    assert.equal(update.json().size, archive.rawPayload.length);
+    const {createHash} = await import('node:crypto');
+    assert.equal(update.json().sha256, createHash('sha256').update(archive.rawPayload).digest('hex').toUpperCase());
   }
   console.log('[3/9] 管理员登录与强制双因素认证 (TOTP 2FA) 验证通过');
 

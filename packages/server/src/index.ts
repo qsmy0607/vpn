@@ -80,6 +80,12 @@ export async function buildServer(opts: BuildServerOptions = {}): Promise<Fastif
   const adminDistDir = path.join(ROOT_DIR, 'packages', 'admin-web', 'dist');
   if (fs.existsSync(adminDistDir)) {
     app.get('/downloads', async (_req, reply) => reply.redirect('/downloads/'));
+    app.get('/downloads/windows.json', async (_req, reply) => {
+      const manifest = 'downloads/windows.json';
+      reply.header('Cache-Control', 'no-store');
+      if (!fs.existsSync(path.join(adminDistDir, manifest))) return reply.code(404).send({ error: 'UPDATE_UNAVAILABLE' });
+      return reply.sendFile(manifest, {cacheControl: false});
+    });
     app.get('/downloads/Lantu-Android.apk', async (_req, reply) => {
       const file = 'downloads/Lantu-Android.apk';
       if (!fs.existsSync(path.join(adminDistDir, file))) return reply.code(404).send({ error: 'PACKAGE_UNAVAILABLE' });

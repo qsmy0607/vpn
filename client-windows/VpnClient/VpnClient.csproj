@@ -7,6 +7,7 @@
     <UseWPF>true</UseWPF>
     <AssemblyName>WgVpnClient</AssemblyName>
     <Product>岚途 VPN</Product>
+    <Version>1.1.0</Version>
     <AssemblyTitle>岚途 VPN</AssemblyTitle>
     <RootNamespace>VpnClient</RootNamespace>
   </PropertyGroup>

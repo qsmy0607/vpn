@@ -561,9 +561,12 @@
                                                   FontSize="13.5" Margin="0,0,0,12" Click="ChkStartup_Click"/>
                                         <CheckBox x:Name="ChkIpv6Block" Content="启用非隧道 IPv6 流量防泄漏保护" Foreground="{StaticResource TextDark}"
                                                   FontSize="13.5" Click="Prefs_Clicked"/>
+                                        <StackPanel Orientation="Horizontal">
+                                        <Button Content="检查更新" Click="CheckUpdate_Click" Padding="12,6" Margin="0,12,10,0" Background="White" Cursor="Hand" BorderBrush="{StaticResource CardBorder}"/>
                                         <Button Content="导出诊断日志" Click="ExportLogs_Click" HorizontalAlignment="Left"
                                                 Padding="12,6" Margin="0,12,0,0" Background="White" Cursor="Hand"
                                                 BorderBrush="{StaticResource CardBorder}" Foreground="{StaticResource TextDark}"/>
+                                        </StackPanel>
                                     </StackPanel>
                                 </Border>
 

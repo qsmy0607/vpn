@@ -20,6 +20,9 @@ public partial class MainWindow : Window
     private bool _isConnecting;
     private bool _closing;
     private bool _handoff;
+    private readonly DispatcherTimer _updates = new() { Interval = TimeSpan.FromHours(1) };
+    private bool _checkingUpdate, _installing;
+    private Version? _deferred;
     private bool _checkingHealth;
     private bool _suppressSelectionEvent;
     private bool _isLoginPasswordVisible;
@@ -149,6 +152,8 @@ public partial class MainWindow : Window
     private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
     {
         Loaded -= MainWindow_Loaded;
+        _updates.Tick += async (_, _) => await CheckUpdateAsync(false);
+        _updates.Start();
         var savedJwt = ClientSecurityManager.UnprotectStringDpapi(_state.EncryptedJwt);
         if (!string.IsNullOrWhiteSpace(savedJwt))
         {
@@ -173,12 +178,94 @@ public partial class MainWindow : Window
                 ClientSecurityManager.SaveState(_state);
             }
         }
+        if (App.ResumeNodeId == null) await CheckUpdateAsync(false);
+    }
+
+    private async void CheckUpdate_Click(object sender, RoutedEventArgs e) => await CheckUpdateAsync(true);
+
+    private async Task CheckUpdateAsync(bool manual)
+    {
+        if (_checkingUpdate || _closing || _isConnecting || !IsLoaded) return;
+        _checkingUpdate = true;
+        try
+        {
+            var update = await DesktopUpdate.CheckAsync();
+            if (!IsLoaded || _closing || _isConnecting) return;
+            if (update == null)
+            {
+                if (manual) MessageBox.Show(this, "已是最新版本。", "岚途 VPN");
+                return;
+            }
+            if (!manual && _deferred == update.Version) return;
+            if (MessageBox.Show(this, $"发现新版本 {update.Version}，约 {update.Size / 1048576.0:F1} MB。\n\n下载并校验完成后将断开 VPN，退出客户端并自动安装。安装结束后请重新打开岚途 VPN。\n\n现在更新吗？",
+                "岚途 VPN 更新", MessageBoxButton.YesNo, MessageBoxImage.Information) != MessageBoxResult.Yes)
+            {
+                _deferred = update.Version;
+                return;
+            }
+            _installing = true;
+            IsEnabled = false;
+            int lastPercent = -1;
+            var path = await update.DownloadAsync(percent =>
+            {
+                if (lastPercent == percent) return;
+                lastPercent = percent;
+                Title = $"岚途 VPN · 下载更新 {percent}%";
+                if (MainPanel.IsVisible) ShowRuntimeBanner($"下载更新中 {percent}%", false);
+                else if (LoginPanel.IsVisible) LoginHint.Text = $"下载更新中 {percent}%";
+                else BuildLabel.Text = $"下载更新中 {percent}%";
+            });
+            if (_isConnecting || (_checkingHealth && !_tunnel.IsTunnelActive))
+                throw new InvalidOperationException();
+            _healthTimer.Stop();
+            if (_tunnel.IsTunnelActive || _tunnel.IsUsingNativeService)
+            {
+                await _tunnel.DisconnectAsync();
+                UpdateDisconnectedUi();
+            }
+            else if (WireGuardTunnelController.HasPreviousService())
+            {
+                MessageBox.Show(this, "请先断开上次的连接，再点击「检查更新」。", "岚途 VPN");
+                return;
+            }
+            using var locked = System.IO.File.OpenRead(path);
+            await update.VerifyAsync(locked);
+            var installer = new System.Diagnostics.ProcessStartInfo(
+                System.IO.Path.Combine(Environment.SystemDirectory, "msiexec.exe"))
+            {
+                UseShellExecute = true, Verb = "runas",
+                Arguments = $"/i \"{path}\" /passive /norestart"
+            };
+            using var process = System.Diagnostics.Process.Start(installer) ?? throw new InvalidOperationException();
+            ClientLog.Write("update.install.started");
+            _handoff = true;
+            Application.Current.Shutdown();
+        }
+        catch (Exception error)
+        {
+            ClientLog.Write("update.failed", error, level: "WARN");
+            if (IsLoaded && (manual || _installing))
+                MessageBox.Show(this, "更新未完成，当前版本仍可使用。请稍后重试。", "岚途 VPN");
+            if (_installing && MainPanel.IsVisible) _healthTimer.Start();
+        }
+        finally
+        {
+            if (_installing && !_handoff)
+            {
+                IsEnabled = true;
+                Title = "岚途 VPN";
+                LoginHint.Text = "登录后点击开始即可一键连接";
+                RuntimeBanner.Visibility = Visibility.Collapsed;
+                BuildLabel.Text = $"岚途 VPN   ·   v{typeof(App).Assembly.GetName().Version?.ToString(3)}";
+            }
+            _checkingUpdate = _installing = false;
+        }
     }
 
     private async void MainWindow_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
         if (_handoff) return;
-        if (_closing || _isConnecting)
+        if (_closing || _isConnecting || _installing)
         {
             e.Cancel = true;
             return;
@@ -732,7 +819,7 @@ public partial class MainWindow : Window
     // ==================== 后台心跳、断线重连与实时撤销拦截 ====================
     private async void HealthTimer_Tick(object? sender, EventArgs e)
     {
-        if (_isConnecting || _checkingHealth) return;
+        if (_isConnecting || _checkingHealth || _closing) return;
         if (!_tunnel.IsTunnelActive || _tunnel.ActiveNode == null) return;
         _checkingHealth = true;
         try { await CheckTunnelHealthAsync(_tunnel.ActiveNode); }
@@ -762,7 +849,7 @@ public partial class MainWindow : Window
             ClientLog.Write("adapter.down", level: "WARN");
             if (!await TryStopAsync()) return;
             UpdateDisconnectedUi();
-            if (_state.AutoReconnect)
+            if (_state.AutoReconnect && !_installing)
             {
                 ClientLog.Write("reconnect.start");
                 await ConnectOrSwitchToNodeAsync(node, isSwitch: false);

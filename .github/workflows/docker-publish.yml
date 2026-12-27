@@ -19,7 +19,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: windows-download
-          path: packages/admin-web/public/downloads/Lantu-Windows-x64.msi
+          path: |
+            packages/admin-web/public/downloads/Lantu-Windows-x64.msi
+            packages/admin-web/public/downloads/windows.json
           if-no-files-found: error
   build-and-push:
     needs: windows

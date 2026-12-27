@@ -20,3 +20,4 @@ packages/admin-web/public/downloads/Lantu-Windows-x64.zip
 packages/admin-web/public/downloads/Lantu-Windows-x64.msi
 *.p12
 *.pass
+packages/admin-web/public/downloads/windows.json

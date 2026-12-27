@@ -1,5 +1,5 @@
 ﻿<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-  <Package Name="岚途 VPN" Manufacturer="Lantu VPN" Version="1.0.0" Language="2052" Codepage="936" UpgradeCode="00508453-C31C-4660-A68A-25E5C8F385A1" Scope="perMachine">
+  <Package Name="岚途 VPN" Manufacturer="Lantu VPN" Version="$(var.ClientVersion)" Language="2052" Codepage="936" UpgradeCode="00508453-C31C-4660-A68A-25E5C8F385A1" Scope="perMachine">
     <SummaryInformation Codepage="936"/>
     <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="请先卸载更高版本。"/>
     <MediaTemplate EmbedCab="yes" CompressionLevel="mszip"/>
