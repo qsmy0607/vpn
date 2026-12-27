@@ -79,6 +79,19 @@ export async function buildServer(opts: BuildServerOptions = {}): Promise<Fastif
   // Serve built Admin Web SPA over the exact same HTTPS port when built
   const adminDistDir = path.join(ROOT_DIR, 'packages', 'admin-web', 'dist');
   if (fs.existsSync(adminDistDir)) {
+    app.get('/downloads', async (_req, reply) => reply.redirect('/downloads/'));
+    app.get('/downloads/Lantu-Android.apk', async (_req, reply) => {
+      const file = 'downloads/Lantu-Android.apk';
+      if (!fs.existsSync(path.join(adminDistDir, file))) return reply.code(404).send({ error: 'PACKAGE_UNAVAILABLE' });
+      return reply.header('Cache-Control', 'no-store')
+        .header('Content-Disposition', 'attachment; filename=Lantu-Android.apk')
+        .type('application/vnd.android.package-archive').sendFile(file);
+    });
+    app.get('/downloads/Lantu-Windows-x64.msi', async (_req, reply) => {
+      const file = 'downloads/Lantu-Windows-x64.msi';
+      if (!fs.existsSync(path.join(adminDistDir, file))) return reply.code(404).send({ error: 'PACKAGE_UNAVAILABLE' });
+      return reply.header('Cache-Control', 'no-store').header('Content-Disposition', 'attachment; filename=Lantu-Windows-x64.msi').type('application/octet-stream').sendFile(file);
+    });
     await app.register(fastifyStatic, {
       root: adminDistDir,
       prefix: '/',

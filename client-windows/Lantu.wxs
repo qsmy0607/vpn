@@ -1,0 +1,27 @@
+﻿<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="岚途 VPN" Manufacturer="Lantu VPN" Version="1.0.0" Language="2052" Codepage="936" UpgradeCode="00508453-C31C-4660-A68A-25E5C8F385A1" Scope="perMachine">
+    <SummaryInformation Codepage="936"/>
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="请先卸载更高版本。"/>
+    <MediaTemplate EmbedCab="yes" CompressionLevel="mszip"/>
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLDIR" Name="Lantu VPN"/>
+    </StandardDirectory>
+    <StandardDirectory Id="DesktopFolder"/>
+    <StandardDirectory Id="ProgramMenuFolder"/>
+    <Feature Id="Main">
+      <ComponentGroupRef Id="Payload"/>
+    </Feature>
+    <ComponentGroup Id="Payload" Directory="INSTALLDIR">
+      <Files Include="$(var.Payload)\**">
+        <Exclude Files="$(var.Payload)\WgVpnClient.exe"/>
+        <Exclude Files="$(var.Payload)\**\*.pdb"/>
+      </Files>
+      <Component Id="Launcher">
+        <File Source="$(var.Payload)\WgVpnClient.exe" KeyPath="yes">
+          <Shortcut Id="StartLink" Directory="ProgramMenuFolder" Name="岚途 VPN" WorkingDirectory="INSTALLDIR" Advertise="yes"/>
+          <Shortcut Id="DesktopLink" Directory="DesktopFolder" Name="岚途 VPN" WorkingDirectory="INSTALLDIR" Advertise="yes"/>
+        </File>
+      </Component>
+    </ComponentGroup>
+  </Package>
+</Wix>

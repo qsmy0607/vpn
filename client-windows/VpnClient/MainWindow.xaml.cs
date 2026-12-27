@@ -18,7 +18,9 @@ public partial class MainWindow : Window
     private List<ClientNodeItem> _nodes = [];
     private ClientNodeItem? _selectedNode;
     private bool _isConnecting;
-    private bool _reconnecting;
+    private bool _closing;
+    private bool _handoff;
+    private bool _checkingHealth;
     private bool _suppressSelectionEvent;
     private bool _isLoginPasswordVisible;
     private bool _syncingPasswordBoxes;
@@ -29,9 +31,9 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        BuildLabel.Text = $"岚途 VPN   ·   v{typeof(App).Assembly.GetName().Version?.ToString(3)}   ·   Windows {System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture}";
         _state = ClientSecurityManager.LoadState();
 
-        TxtServerUrl.Text = _state.ServerUrl;
         TxtUsername.Text = _state.Username;
         ChkAutoReconnect.IsChecked = _state.AutoReconnect;
         ChkIpv6Block.IsChecked = _state.BlockUntunneledIpv6;
@@ -108,7 +110,7 @@ public partial class MainWindow : Window
     private async void TunnelPill_Click(object sender, MouseButtonEventArgs e)
     {
         await RefreshEgressStatusAsync();
-        ShowRuntimeBanner($"{TxtEgressIp.Text}  |  {TxtIpv6Notice.Text}", isDanger: false, autoHideSeconds: 4);
+        ShowRuntimeBanner(TxtIpv6Notice.Text, isDanger: false, autoHideSeconds: 4);
     }
 
     // ==================== 规则 / 全局 分段模式切换 ====================
@@ -146,17 +148,26 @@ public partial class MainWindow : Window
     // ==================== 自动会话恢复与登录 ====================
     private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
     {
+        Loaded -= MainWindow_Loaded;
         var savedJwt = ClientSecurityManager.UnprotectStringDpapi(_state.EncryptedJwt);
         if (!string.IsNullOrWhiteSpace(savedJwt))
         {
-            _api.BaseUrl = _state.ServerUrl;
             _api.JwtToken = savedJwt;
             try
             {
                 await EnterDashboardAsync(_state.Username);
+                if (App.ResumeNodeId is string id)
+                {
+                    var requested = _nodes.FirstOrDefault(n => n.Id == id);
+                    if (requested != null && !_isConnecting && !_tunnel.IsTunnelActive)
+                        await ConnectOrSwitchToNodeAsync(requested, isSwitch: false);
+                    else
+                        ShowRuntimeBanner("请重新选择节点并点击连接。", isDanger: false);
+                }
             }
-            catch
+            catch (Exception error)
             {
+                ClientLog.Write("session.restore", error);
                 _api.JwtToken = null;
                 _state.EncryptedJwt = null;
                 ClientSecurityManager.SaveState(_state);
@@ -166,19 +177,34 @@ public partial class MainWindow : Window
 
     private async void MainWindow_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
-        _healthTimer.Stop();
-        if (_tunnel.IsTunnelActive)
+        if (_handoff) return;
+        if (_closing || _isConnecting)
         {
-            try { await _api.ReportEventAsync("disconnect", _tunnel.ActiveNode?.Id); } catch { }
-            await _tunnel.DisconnectAsync();
+            e.Cancel = true;
+            return;
         }
-    }
-
-    private void BtnServerSetting_Click(object sender, RoutedEventArgs e)
-    {
-        ServerUrlBox.Visibility = ServerUrlBox.Visibility == Visibility.Visible
-            ? Visibility.Collapsed
-            : Visibility.Visible;
+        _healthTimer.Stop();
+        if (!_tunnel.IsTunnelActive && !_tunnel.IsUsingNativeService) return;
+        e.Cancel = true;
+        _closing = true;
+        IsEnabled = false;
+        var node = _tunnel.ActiveNode?.Id;
+        try
+        {
+            await Task.Yield();
+            await _tunnel.DisconnectAsync();
+            if (node != null)
+                try { await _api.ReportEventAsync("disconnect", node).WaitAsync(TimeSpan.FromSeconds(2)); } catch { }
+            Closing -= MainWindow_Closing;
+            Close();
+        }
+        catch (Exception error)
+        {
+            ClientLog.Write("exit.cleanup.failed", error);
+            IsEnabled = true;
+            _closing = false;
+            ShowRuntimeBanner("连接尚未关闭，请重试。", isDanger: true);
+        }
     }
 
     private void TxtPassword_PasswordChanged(object sender, RoutedEventArgs e)
@@ -233,22 +259,95 @@ public partial class MainWindow : Window
         }
     }
 
+    private void Register_Click(object sender, RoutedEventArgs e)
+    {
+        if (!BtnLogin.IsEnabled) return;
+        WelcomePanel.Visibility = LoginPanel.Visibility = Visibility.Collapsed;
+        TxtPassword.Clear();
+        TxtPasswordPlain.Clear();
+        RegisterError.Visibility = Visibility.Collapsed;
+        RegisterPanel.Visibility = Visibility.Visible;
+        NewUsername.Focus();
+    }
+
+    private async void SubmitRegister_Click(object sender, RoutedEventArgs e)
+    {
+        if (!RegisterPanel.IsEnabled) return;
+        var name = NewUsername.Text.Trim();
+        var password = NewPassword.Password;
+        RegisterError.Visibility = Visibility.Visible;
+        if (!System.Text.RegularExpressions.Regex.IsMatch(name, @"^[a-zA-Z0-9_]{4,32}$"))
+        {
+            RegisterError.Text = "账号限 4–32 位字母、数字或下划线。";
+            return;
+        }
+        if (password.Trim().Length < 10 || password != NewConfirmation.Password)
+        {
+            RegisterError.Text = password.Trim().Length < 10 ? "密码至少需要 10 位。" : "两次输入的密码不一致。";
+            return;
+        }
+        RegisterError.Visibility = Visibility.Collapsed;
+        RegisterPanel.IsEnabled = false;
+        SubmitRegister.Content = "提交中…";
+        try
+        {
+            await _api.RegisterAsync(name, password);
+            TxtUsername.Text = name;
+            OpenLogin_Click(sender, e);
+            LoginHint.Text = "注册成功，管理员启用账号后即可登录。";
+            TxtPassword.Focus();
+        }
+        catch (Exception error)
+        {
+            ClientLog.Write("registration.failed", error);
+            RegisterError.Text = error switch
+            {
+                ApiException { StatusCode: 409 } => "账号已被使用，请更换账号。",
+                ApiException { StatusCode: 429 } => "注册请求过多，请稍后重试。",
+                ApiException { StatusCode: 404 } => "服务暂未开放注册，请联系管理员。",
+                _ => "注册未完成，请检查网络后重试。"
+            };
+            RegisterError.Visibility = Visibility.Visible;
+        }
+        finally
+        {
+            RegisterPanel.IsEnabled = true;
+            SubmitRegister.Content = "注册账号";
+        }
+    }
+
+    private void OpenLogin_Click(object sender, RoutedEventArgs e)
+    {
+        NewPassword.Clear();
+        NewConfirmation.Clear();
+        RegisterPanel.Visibility = LoginAlertBanner.Visibility = Visibility.Collapsed;
+        LoginHint.Text = "登录后点击开始即可一键连接";
+        WelcomePanel.Visibility = Visibility.Collapsed;
+        LoginPanel.Visibility = Visibility.Visible;
+        TxtUsername.Focus();
+    }
+
+    private void BackToWelcome_Click(object sender, RoutedEventArgs e)
+    {
+        if (!BtnLogin.IsEnabled) return;
+        TxtPassword.Clear();
+        TxtPasswordPlain.Clear();
+        LoginAlertBanner.Visibility = Visibility.Collapsed;
+        LoginPanel.Visibility = Visibility.Collapsed;
+        WelcomePanel.Visibility = Visibility.Visible;
+    }
+
     private async void BtnLogin_Click(object sender, RoutedEventArgs e)
     {
+        ClientLog.Write("login.start");
         LoginAlertBanner.Visibility = Visibility.Collapsed;
-        var serverUrl = TxtServerUrl.Text.Trim();
         var username = TxtUsername.Text.Trim();
         var password = _isLoginPasswordVisible ? TxtPasswordPlain.Text : TxtPassword.Password;
 
-        if (!serverUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-        {
-            ShowLoginError("服务器地址必须使用 HTTPS 协议");
-            ServerUrlBox.Visibility = Visibility.Visible;
-            return;
-        }
         if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(password))
         {
             ShowLoginError("请输入账号和密码");
+            ClientLog.Write("login.missing_fields", level: "WARN");
             return;
         }
 
@@ -257,7 +356,6 @@ public partial class MainWindow : Window
 
         try
         {
-            _api.BaseUrl = serverUrl;
             LoginResponse res;
             try
             {
@@ -279,7 +377,6 @@ public partial class MainWindow : Window
                     _state.WgPublicKey!);
             }
 
-            _state.ServerUrl = serverUrl;
             _state.Username = username;
             _state.EncryptedJwt = ClientSecurityManager.ProtectStringDpapi(res.Token);
             ClientSecurityManager.SaveState(_state);
@@ -292,12 +389,35 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            ShowLoginError(ex.Message);
+            ClientLog.Write("login.failed", ex);
+            ShowLoginError(VpnApiClient.DisplayError(ex));
         }
         finally
         {
             BtnLogin.IsEnabled = true;
             BtnLogin.Content = "登 录";
+        }
+    }
+
+    private async void ExportLogs_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Microsoft.Win32.SaveFileDialog
+        {
+            Title = "导出本地诊断日志（请选择新文件）", Filter = "ZIP 文件|*.zip",
+            FileName = $"VPN-diagnostics-{DateTime.Now:yyyyMMdd-HHmmss}.zip",
+            OverwritePrompt = false
+        };
+        if (dialog.ShowDialog(this) != true) return;
+        try
+        {
+            ClientLog.Write("diagnostics.export");
+            await Task.Run(() => ClientLog.Export(dialog.FileName));
+            MessageBox.Show(this, "日志已保存到本机，未上传。", "诊断日志");
+        }
+        catch (Exception error)
+        {
+            ClientLog.Write("diagnostics.export.failed", error);
+            MessageBox.Show(this, "导出失败，请选择新的文件名并检查目录写入权限。", "诊断日志");
         }
     }
 
@@ -309,24 +429,32 @@ public partial class MainWindow : Window
 
     private async Task EnterDashboardAsync(string username)
     {
+        ClientLog.Write("session.authenticated");
         TxtUserWelcome.Text = username;
+        WelcomePanel.Visibility = Visibility.Collapsed;
         LoginPanel.Visibility = Visibility.Collapsed;
         MainPanel.Visibility = Visibility.Visible;
         RuntimeBanner.Visibility = Visibility.Collapsed;
         SwitchNavTab("home");
 
         await LoadNodesAndSelectBestAsync();
+        if (WireGuardTunnelController.HasPreviousService())
+        {
+            TxtConnStatus.Text = "检测到上次连接";
+            TxtConnSubtitle.Text = "点击重新连接";
+        }
         await RefreshEgressStatusAsync();
         _healthTimer.Start();
     }
 
     private async void BtnLogout_Click(object sender, RoutedEventArgs e)
     {
+        if (_isConnecting || _closing) return;
         _healthTimer.Stop();
         if (_tunnel.IsTunnelActive)
         {
             try { await _api.ReportEventAsync("disconnect", _tunnel.ActiveNode?.Id); } catch { }
-            await _tunnel.DisconnectAsync();
+            if (!await TryStopAsync()) return;
         }
         try { await _api.LogoutAsync(); } catch { }
 
@@ -336,14 +464,16 @@ public partial class MainWindow : Window
 
         UpdateDisconnectedUi();
         MainPanel.Visibility = Visibility.Collapsed;
-        LoginPanel.Visibility = Visibility.Visible;
+        BackToWelcome_Click(sender, e);
     }
 
     // ==================== 节点加载、测速与当前节点卡片同步 ====================
     private async Task LoadNodesAndSelectBestAsync()
     {
         var preferredId = _tunnel.ActiveNode?.Id ?? _selectedNode?.Id ?? _state.LastSelectedNodeId;
-        _nodes = await _api.GetNodesAsync();
+        var received = await _api.GetNodesAsync();
+        _nodes = received.Where(n => !n.IsExample).ToList();
+        ClientLog.Write("nodes.loaded", detail: $"count={_nodes.Count} filtered={received.Count - _nodes.Count}");
 
         BtnPingAll.IsEnabled = false;
         BtnPingAll.Content = "测速中...";
@@ -366,9 +496,8 @@ public partial class MainWindow : Window
             .ThenBy(n => n.EffectiveLatency ?? 9999)
             .ToList();
 
-        var chosen = (preferredId != null ? _nodes.FirstOrDefault(n => n.Id == preferredId && !n.IsMaintenance) : null)
-                     ?? _nodes.FirstOrDefault(n => !n.IsMaintenance)
-                     ?? _nodes.FirstOrDefault();
+        var chosen = _nodes.FirstOrDefault(n => n.Id == preferredId && n.IsAvailable)
+                     ?? _nodes.FirstOrDefault(n => n.IsAvailable);
 
         _suppressSelectionEvent = true;
         LstNodes.ItemsSource = _nodes;
@@ -417,7 +546,8 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            ShowRuntimeBanner($"刷新节点失败：{ex.Message}", isDanger: true);
+            ClientLog.Write("nodes.refresh.failed", ex);
+            ShowRuntimeBanner($"刷新节点失败：{VpnApiClient.DisplayError(ex)}", isDanger: true);
         }
     }
 
@@ -432,10 +562,11 @@ public partial class MainWindow : Window
             return;
         }
 
-        var target = _selectedNode ?? _nodes.FirstOrDefault(n => !n.IsMaintenance);
+        var target = _selectedNode ?? _nodes.FirstOrDefault(n => n.IsAvailable);
         if (target == null)
         {
-            ShowRuntimeBanner("当前暂无可用服务器节点", isDanger: true);
+            ClientLog.Write("connect.no_node", level: "WARN");
+            ShowRuntimeBanner("暂无可用线路，请稍后刷新服务器列表。", isDanger: true);
             return;
         }
 
@@ -446,6 +577,15 @@ public partial class MainWindow : Window
     {
         if (_suppressSelectionEvent || _isConnecting) return;
         if (LstNodes.SelectedItem is not ClientNodeItem picked) return;
+        if (!picked.IsAvailable)
+        {
+            _suppressSelectionEvent = true;
+            LstNodes.SelectedItem = _selectedNode;
+            _suppressSelectionEvent = false;
+            ClientLog.Write(picked.IsMaintenance ? "select.maintenance" : "select.offline", level: "WARN");
+            ShowRuntimeBanner(picked.UnavailableMessage, isDanger: true);
+            return;
+        }
 
         SetSelectedNode(picked);
         SwitchNavTab("home");
@@ -458,9 +598,13 @@ public partial class MainWindow : Window
 
     private async Task ConnectOrSwitchToNodeAsync(ClientNodeItem targetNode, bool isSwitch)
     {
-        if (targetNode.IsMaintenance)
+        if (_closing || _isConnecting) return;
+        ClientLog.Write(isSwitch ? "switch.start" : "connect.start",
+            detail: _state.RoutingMode == "rule" ? "rule" : "global");
+        if (!targetNode.IsAvailable)
         {
-            ShowRuntimeBanner($"节点 [{targetNode.Name}] 正在维护中，请选择其他线路", isDanger: true);
+            ClientLog.Write(targetNode.IsMaintenance ? "connect.maintenance" : "connect.unavailable", level: "WARN");
+            ShowRuntimeBanner(targetNode.UnavailableMessage, isDanger: true);
             return;
         }
 
@@ -471,11 +615,53 @@ public partial class MainWindow : Window
 
         try
         {
+            if (!App.IsAdministrator())
+            {
+                // Only an explicit connection request may launch an elevated instance.
+                if (_checkingHealth) return;
+                var launch = new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = Environment.ProcessPath ?? throw new InvalidOperationException("找不到客户端程序"),
+                    WorkingDirectory = AppContext.BaseDirectory,
+                    UseShellExecute = true,
+                    Verb = "runas"
+                };
+                launch.ArgumentList.Add(App.ResumeFlag);
+                launch.ArgumentList.Add(targetNode.Id);
+                try
+                {
+                    ClientLog.Write("elevation.request");
+                    using var next = System.Diagnostics.Process.Start(launch)
+                        ?? throw new InvalidOperationException("无法启动授权窗口");
+                    _handoff = true;
+                    Application.Current.Shutdown();
+                }
+                catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223)
+                {
+                    ClientLog.Write("elevation.cancelled", ex, level: "WARN");
+                    UpdateDisconnectedUi();
+                    ShowRuntimeBanner("已取消授权，VPN 未连接。", isDanger: false);
+                }
+                return;
+            }
+
             var privKey = ClientSecurityManager.UnprotectStringDpapi(_state.EncryptedWgPrivateKey)
                           ?? throw new InvalidOperationException("本地安全密钥读取失败");
 
             var bundle = await _api.PullNodeConfigAsync(targetNode.Id, isSwitch ? "switch" : "connect");
 
+            if (!_tunnel.IsTunnelActive && WireGuardTunnelController.HasPreviousService())
+            {
+                if (_checkingHealth || MessageBox.Show(this,
+                    "重新连接会先断开上次的岚途连接。是否继续？", "检测到上次连接",
+                    MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
+                {
+                    TxtConnStatus.Text = "保留上次连接";
+                    TxtConnSubtitle.Text = "点击重新连接";
+                    return;
+                }
+                await _tunnel.RemovePreviousServiceAsync();
+            }
             await _tunnel.ConnectAsync(
                 targetNode,
                 bundle,
@@ -484,6 +670,7 @@ public partial class MainWindow : Window
                 _state.RoutingMode);
 
             SetSelectedNode(targetNode);
+            ClientLog.Write(isSwitch ? "switch.connected" : "connect.connected");
             BtnPrimaryAction.Tag = "Connected";
             StatusDot.Fill = new SolidColorBrush(Color.FromRgb(36, 159, 70));
             TxtConnStatus.Text = "已连接";
@@ -499,7 +686,8 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             UpdateDisconnectedUi();
-            ShowRuntimeBanner($"连接失败：{ex.Message}", isDanger: true);
+            ClientLog.Write("connect.failed", ex);
+            ShowRuntimeBanner($"连接失败：{VpnApiClient.DisplayError(ex)}", isDanger: true);
         }
         finally
         {
@@ -510,6 +698,7 @@ public partial class MainWindow : Window
 
     private async Task DisconnectByUserAsync()
     {
+        ClientLog.Write("disconnect.user");
         _isConnecting = true;
         BtnPrimaryAction.IsEnabled = false;
         try
@@ -519,6 +708,11 @@ public partial class MainWindow : Window
             try { await _api.ReportEventAsync("disconnect", prevNodeId); } catch { }
             UpdateDisconnectedUi();
             await RefreshEgressStatusAsync();
+        }
+        catch (Exception error)
+        {
+            ClientLog.Write("disconnect.failed", error);
+            ShowRuntimeBanner("连接尚未关闭，请稍后重试。", isDanger: true);
         }
         finally
         {
@@ -538,45 +732,71 @@ public partial class MainWindow : Window
     // ==================== 后台心跳、断线重连与实时撤销拦截 ====================
     private async void HealthTimer_Tick(object? sender, EventArgs e)
     {
-        if (_isConnecting || _reconnecting) return;
+        if (_isConnecting || _checkingHealth) return;
         if (!_tunnel.IsTunnelActive || _tunnel.ActiveNode == null) return;
+        _checkingHealth = true;
+        try { await CheckTunnelHealthAsync(_tunnel.ActiveNode); }
+        finally { _checkingHealth = false; }
+    }
+
+    private async Task<bool> TryStopAsync()
+    {
+        try
+        {
+            await _tunnel.DisconnectAsync();
+            return true;
+        }
+        catch (Exception error)
+        {
+            ClientLog.Write("tunnel.stop.failed", error);
+            _healthTimer.Stop();
+            ShowRuntimeBanner("连接尚未关闭，请点击断开重试。", isDanger: true);
+            return false;
+        }
+    }
+
+    private async Task CheckTunnelHealthAsync(ClientNodeItem node)
+    {
+        if (!WireGuardTunnelController.AdapterUp())
+        {
+            ClientLog.Write("adapter.down", level: "WARN");
+            if (!await TryStopAsync()) return;
+            UpdateDisconnectedUi();
+            if (_state.AutoReconnect)
+            {
+                ClientLog.Write("reconnect.start");
+                await ConnectOrSwitchToNodeAsync(node, isSwitch: false);
+                return;
+            }
+            ShowRuntimeBanner("WireGuard 虚拟网卡已停止，请重新连接。", isDanger: true);
+            return;
+        }
 
         try
         {
-            await _api.ReportEventAsync("heartbeat", _tunnel.ActiveNode.Id);
+            await _api.ReportEventAsync("heartbeat", node.Id);
+            ClientLog.Write("heartbeat.ok");
         }
         catch (ApiException ex) when (ex.ErrorCode is "DEVICE_REVOKED" or "USER_DISABLED" or "USER_SESSION_RESET")
         {
             await HandleApiSecurityFailureAsync(ex);
         }
-        catch
+        catch (Exception error)
         {
-            if (_state.AutoReconnect)
-            {
-                _reconnecting = true;
-                ShowRuntimeBanner("连接中断，正在自动重连...", isDanger: false);
-                try
-                {
-                    var nodeToReconnect = _tunnel.ActiveNode;
-                    if (nodeToReconnect != null)
-                    {
-                        await ConnectOrSwitchToNodeAsync(nodeToReconnect, isSwitch: false);
-                    }
-                }
-                finally
-                {
-                    _reconnecting = false;
-                }
-            }
+            ClientLog.Write("heartbeat.retry", error, level: "WARN");
+            // A failed HTTPS heartbeat alone is not evidence of a failed WireGuard adapter.
+            if (!_isConnecting && _tunnel.ActiveNode == node)
+                ShowRuntimeBanner("服务心跳暂时失败，正在重试。", isDanger: false, autoHideSeconds: 3);
         }
     }
 
     private async Task HandleApiSecurityFailureAsync(ApiException ex)
     {
+        ClientLog.Write("session.api_error", ex);
         if (ex.ErrorCode is "DEVICE_REVOKED" or "USER_DISABLED" or "USER_SESSION_RESET")
         {
             _healthTimer.Stop();
-            await _tunnel.DisconnectAsync();
+            if (!await TryStopAsync()) return;
             UpdateDisconnectedUi();
 
             _api.JwtToken = null;
@@ -585,27 +805,23 @@ public partial class MainWindow : Window
 
             MainPanel.Visibility = Visibility.Collapsed;
             LoginPanel.Visibility = Visibility.Visible;
-            ShowLoginError(ex.Message);
+            ShowLoginError(VpnApiClient.DisplayError(ex));
         }
         else
         {
-            ShowRuntimeBanner(ex.Message, isDanger: true);
+            ShowRuntimeBanner(VpnApiClient.DisplayError(ex), isDanger: true);
         }
     }
 
     private async Task RefreshEgressStatusAsync()
     {
         var report = await _tunnel.DetectEgressAndIpv6LeakAsync(_api, _state.BlockUntunneledIpv6);
-        TxtEgressIp.Text = $"当前出口 IP: {report.PublicIpv4}";
+        ClientLog.Write("network.egress", detail: $"ipv4={System.Net.IPAddress.TryParse(report.PublicIpv4, out _)} ipv6Leak={report.Ipv6LeakDetected}");
         TxtIpv6Notice.Text = report.Ipv6Notice;
         TxtIpv6Notice.Foreground = report.Ipv6LeakDetected
             ? new SolidColorBrush(Color.FromRgb(225, 29, 72))
             : new SolidColorBrush(Color.FromRgb(36, 159, 70));
 
-        if (_tunnel.IsTunnelActive)
-        {
-            TxtConnSubtitle.Text = $"点击断开 · 出口 {report.PublicIpv4}";
-        }
     }
 
     private async void ShowRuntimeBanner(string text, bool isDanger, int autoHideSeconds = 0)
@@ -649,7 +865,8 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            MessageBox.Show($"设置开机自启失败：{ex.Message}", "提示");
+            ClientLog.Write("startup.setting.failed", ex);
+            MessageBox.Show($"设置开机自启失败：{VpnApiClient.DisplayError(ex)}", "提示");
         }
     }
 
@@ -813,7 +1030,8 @@ public partial class MainWindow : Window
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.Message, "修改失败", MessageBoxButton.OK, MessageBoxImage.Error);
+                ClientLog.Write("password.change.failed", ex);
+                MessageBox.Show(VpnApiClient.DisplayError(ex), "修改失败", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         };
         sp.Children.Add(btn);
@@ -880,7 +1098,8 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            MessageBox.Show($"加载设备失败：{ex.Message}", "提示");
+            ClientLog.Write("devices.failed", ex);
+            MessageBox.Show($"加载设备失败：{VpnApiClient.DisplayError(ex)}", "提示");
         }
     }
 }

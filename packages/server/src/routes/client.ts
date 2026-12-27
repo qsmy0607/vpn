@@ -21,6 +21,40 @@ import {
 import { buildWireGuardClientConfig } from '../wg-config.js';
 
 export async function registerClientRoutes(app: FastifyInstance): Promise<void> {
+  const attempts = new Map<string, number>();
+  let resetAt = 0;
+  let total = 0;
+  app.post('/api/client/auth/register', { bodyLimit: 2048 }, async (req, reply) => {
+    const now = Date.now();
+    if (now >= resetAt) {
+      attempts.clear();
+      total = 0;
+      resetAt = now + 600_000;
+    }
+    const count = attempts.get(req.ip) ?? 0;
+    if (count >= 6 || total >= 200) {
+      return reply.header('Retry-After', Math.ceil((resetAt - now) / 1000)).code(429)
+        .send({ error: 'RATE_LIMIT', message: '注册请求过多，请稍后再试。' });
+    }
+    attempts.set(req.ip, count + 1);
+    total++;
+    const parsed = z.object({
+      username: z.string().trim().regex(/^[a-zA-Z0-9_]{4,32}$/),
+      password: z.string().min(10).max(128).refine(s => s.trim().length >= 10),
+    }).strict().safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({
+      error: 'VALIDATION_ERROR', message: '账号限 4–32 位字母、数字或下划线，密码需 10–128 位。'
+    });
+    const { username, password } = parsed.data;
+    const time = new Date(now).toISOString();
+    const result = db.prepare(`INSERT INTO users
+      (id, username, display_name, password_hash, status, remark, created_at, updated_at)
+      VALUES (?, ?, ?, ?, 'disabled', '自助注册 · 待审核', ?, ?) ON CONFLICT(username) DO NOTHING`)
+      .run(crypto.randomUUID(), username, username, hashPassword(password), time, time);
+    if (!result.changes) return reply.code(409).send({ error: 'USERNAME_TAKEN', message: '该账号已被使用，请更换账号。' });
+    return reply.code(201).send({ status: 'pending' });
+  });
+
   // 1. Client Login & Automatic Device Key Registration
   app.post('/api/client/auth/login', async (req, reply) => {
     const schema = z.object({
@@ -40,7 +74,7 @@ export async function registerClientRoutes(app: FastifyInstance): Promise<void> 
 
     const user = db
       .prepare(
-        `SELECT id, username, display_name, password_hash, status, token_version
+        `SELECT id, username, display_name, password_hash, status, token_version, remark
          FROM users WHERE username = ?`
       )
       .get(d.username.trim()) as
@@ -49,6 +83,7 @@ export async function registerClientRoutes(app: FastifyInstance): Promise<void> 
           username: string;
           display_name: string;
           password_hash: string;
+          remark: string;
           status: string;
           token_version: number;
         }
@@ -59,6 +94,8 @@ export async function registerClientRoutes(app: FastifyInstance): Promise<void> 
     }
 
     if (user.status !== 'active') {
+      if (user.remark === '自助注册 · 待审核')
+        return reply.code(403).send({ error: 'PENDING_APPROVAL', message: '账号正在等待管理员启用，请稍后登录。' });
       return reply.code(403).send({ error: 'USER_DISABLED', message: '该账号已被管理员禁用' });
     }
 

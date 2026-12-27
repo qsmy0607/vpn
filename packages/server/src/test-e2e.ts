@@ -117,6 +117,42 @@ async function runAcceptanceSuite(): Promise<void> {
   assert.equal(verify2fa.status, 200);
   const adminToken = verify2fa.data.token as string;
   assert.ok(adminToken.length > 20);
+  const signup = { username: 'portal_test', password: 'LocalTest-12345' };
+  const register = (payload: object) => httpsJson(baseUrl, 'POST', '/api/client/auth/register', payload);
+  assert.equal((await register({ ...signup, password: 'short' })).status, 400);
+  assert.equal((await register(signup)).status, 201);
+  assert.equal((await register(signup)).status, 409);
+  const registered = db.prepare('SELECT id FROM users WHERE username=?').get(signup.username)!;
+  const signIn = () => httpsJson(baseUrl, 'POST', '/api/client/auth/login', { ...signup, deviceFingerprint: 'test-portal-pc' });
+  assert.equal((await signIn()).data.error, 'PENDING_APPROVAL');
+  assert.equal((await httpsJson(baseUrl, 'PATCH', '/api/admin/users/' + registered.id + '/status',
+    {status:'active'}, adminToken)).status, 200);
+  assert.equal((await signIn()).status, 200);
+  const androidKey = generateWireGuardKeyPair();
+  const mobile = await httpsJson(baseUrl, 'POST', '/api/client/auth/login', {
+    ...signup, platform: 'Android', deviceName: 'Beta phone',
+    deviceFingerprint: 'android-' + androidKey.publicKey, wgPublicKey: androidKey.publicKey
+  });
+  assert.equal(mobile.status, 200);
+  const lines = await httpsJson(baseUrl, 'GET', '/api/client/nodes', undefined, mobile.data.token);
+  const mobileConfig = await httpsJson(baseUrl, 'POST', '/api/client/config', {
+    nodeId: lines.data.nodes[0].id, action: 'connect'
+  }, mobile.data.token);
+  assert.equal(mobileConfig.data.config.clientPublicKey, androidKey.publicKey);
+  assert.equal(mobileConfig.data.config.configText, undefined);
+  const apkPath = new URL('../../admin-web/dist/downloads/Lantu-Android.apk', import.meta.url);
+  if (fs.existsSync(apkPath)) {
+    const apk = await app.inject('/downloads/Lantu-Android.apk');
+    assert.equal(apk.statusCode, 200);
+    assert.ok(apk.rawPayload.equals(fs.readFileSync(apkPath)));
+    assert.match(String(apk.headers['content-type']), /android.package-archive/);
+  }
+  if (fs.existsSync('..' + '/admin-web/dist/downloads/Lantu-Windows-x64.msi')) {
+    assert.match((await app.inject('/downloads/')).body, /岚途 VPN/);
+    assert.match((await app.inject('/downloads/portal.js')).body, /auth\/register/);
+    const archive = await app.inject('/downloads/Lantu-Windows-x64.msi');
+    assert.equal(archive.rawPayload.subarray(0,4).toString('hex'), 'd0cf11e0');
+  }
   console.log('[3/9] 管理员登录与强制双因素认证 (TOTP 2FA) 验证通过');
 
   // Acceptance #1 & #9: Manage >= 3 regional nodes + Domain update

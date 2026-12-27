@@ -25,8 +25,7 @@ public static class ClientSecurityManager
 
     public sealed class PersistedClientState
     {
-        public string ServerUrl { get; set; } = "https://localhost:8443";
-        public string Username { get; set; } = "alice";
+        public string Username { get; set; } = "";
         public string DeviceFingerprint { get; set; } = "";
         public string? EncryptedJwt { get; set; }
         public string? EncryptedWgPrivateKey { get; set; }
@@ -48,6 +47,18 @@ public static class ClientSecurityManager
                 var loaded = JsonSerializer.Deserialize<PersistedClientState>(json);
                 if (loaded != null)
                 {
+                    // Retire the editable endpoint without forwarding another server's session.
+                    using var previous = JsonDocument.Parse(json);
+                    if (previous.RootElement.TryGetProperty("ServerUrl", out var legacy))
+                    {
+                        if (!string.Equals(legacy.ToString().TrimEnd('/'), VpnApiClient.BaseUrl,
+                                StringComparison.OrdinalIgnoreCase))
+                        {
+                            loaded.EncryptedJwt = null;
+                            loaded.LastSelectedNodeId = null;
+                        }
+                        SaveState(loaded);
+                    }
                     if (string.IsNullOrWhiteSpace(loaded.DeviceFingerprint))
                     {
                         loaded.DeviceFingerprint = GenerateDeviceFingerprint();
@@ -57,8 +68,9 @@ public static class ClientSecurityManager
                     return loaded;
                 }
             }
-            catch
+            catch (Exception error)
             {
+                ClientLog.Write("state.load", error);
                 // Fallback to fresh state if corrupted
             }
         }
@@ -207,6 +219,7 @@ public static class ClientSecurityManager
                 };
                 if (!CryptUnprotectData(ref inBlob, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, 0, out var outBlob))
                 {
+                    ClientLog.Write("state.unprotect.failed", new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error()));
                     return null;
                 }
                 try
@@ -227,8 +240,9 @@ public static class ClientSecurityManager
                 inHandle.Free();
             }
         }
-        catch
+        catch (Exception error)
         {
+            ClientLog.Write("state.unprotect.failed", error);
             return null;
         }
     }

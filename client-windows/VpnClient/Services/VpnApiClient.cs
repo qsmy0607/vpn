@@ -9,24 +9,31 @@ namespace VpnClient.Services;
 public sealed class VpnApiClient
 {
     private readonly HttpClient _http;
-    public string BaseUrl { get; set; } = "https://localhost:8443";
+    internal const string BaseUrl = "https://vpn.gptxr.net";
     public string? JwtToken { get; set; }
+
+    internal static string DisplayError(Exception error)
+    {
+        if (error is HttpRequestException or TaskCanceledException ||
+            error.Message.Contains(new Uri(BaseUrl).Host, StringComparison.OrdinalIgnoreCase))
+            return "暂时无法连接服务，请检查网络后重试。";
+        return error.Message;
+    }
 
     public VpnApiClient()
     {
-        var handler = new HttpClientHandler
-        {
-            ServerCertificateCustomValidationCallback = (msg, cert, chain, errors) =>
-            {
-                if (errors == System.Net.Security.SslPolicyErrors.None) return true;
-                var host = msg.RequestUri?.Host ?? "";
-                return host is "localhost" or "127.0.0.1";
-            }
-        };
-        _http = new HttpClient(handler)
+        _http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
         {
             Timeout = TimeSpan.FromSeconds(12)
         };
+    }
+
+    public async Task RegisterAsync(string username, string password)
+    {
+        var response = await SendJsonAsync<JsonElement>(HttpMethod.Post, "/api/client/auth/register",
+            new { username, password });
+        if (response.GetProperty("status").GetString() != "pending")
+            throw new InvalidOperationException("未确认注册结果。");
     }
 
     public async Task<LoginResponse> LoginAsync(
@@ -110,9 +117,27 @@ public sealed class VpnApiClient
         }
     }
 
-    private async Task<T> SendJsonAsync<T>(HttpMethod method, string path, object? body = null)
+    private async Task<T> SendJsonAsync<T>(HttpMethod method, string path, object? body = null,
+        [System.Runtime.CompilerServices.CallerMemberName] string operation = "")
     {
-        var url = BaseUrl.TrimEnd('/') + path;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        int? status = null;
+        try
+        {
+            var result = await RequestAsync<T>(method, path, body, value => status = value);
+            ClientLog.Write("api." + operation, status: status, ms: sw.ElapsedMilliseconds);
+            return result;
+        }
+        catch (Exception error)
+        {
+            ClientLog.Write("api." + operation, error, status, sw.ElapsedMilliseconds);
+            throw;
+        }
+    }
+
+    private async Task<T> RequestAsync<T>(HttpMethod method, string path, object? body, Action<int> onResponse)
+    {
+        var url = BaseUrl + path;
         using var req = new HttpRequestMessage(method, url);
         if (!string.IsNullOrWhiteSpace(JwtToken))
         {
@@ -125,6 +150,7 @@ public sealed class VpnApiClient
         }
 
         using var resp = await _http.SendAsync(req);
+        onResponse((int)resp.StatusCode);
         var text = await resp.Content.ReadAsStringAsync();
 
         if (!resp.IsSuccessStatusCode)

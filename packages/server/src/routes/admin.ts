@@ -624,8 +624,9 @@ export async function registerAdminRoutes(app: FastifyInstance): Promise<void> {
 
     const now = new Date().toISOString();
     db.prepare(
-      `UPDATE users SET status = ?, token_version = token_version + 1, updated_at = ? WHERE id = ?`
-    ).run(parsed.data.status, now, id);
+      `UPDATE users SET status = ?, token_version = token_version + 1, updated_at = ?,
+       remark = CASE WHEN ? = 'active' AND remark = '自助注册 · 待审核' THEN '自助注册' ELSE remark END WHERE id = ?`
+    ).run(parsed.data.status, now, parsed.data.status, id);
 
     const syncVersion = bumpPeerSyncVersion();
 

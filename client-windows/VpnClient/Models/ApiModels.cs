@@ -30,6 +30,11 @@ public sealed class DeviceSummary
 
 public sealed class ClientNodeItem : INotifyPropertyChanged
 {
+    [JsonIgnore] public bool IsExample => Host.TrimEnd('.').EndsWith(".example.com", StringComparison.OrdinalIgnoreCase);
+    [JsonIgnore] public bool IsAvailable => !IsExample && !IsMaintenance && OnlineStatus == "online";
+    [JsonIgnore] public string UnavailableMessage => IsMaintenance
+        ? "该线路正在维护，请选择其他线路。"
+        : "该线路暂时不可用，请选择其他线路。";
     [JsonPropertyName("id")] public string Id { get; set; } = "";
     [JsonPropertyName("name")] public string Name { get; set; } = "";
     [JsonPropertyName("region")] public string Region { get; set; } = "";
@@ -74,11 +79,12 @@ public sealed class ClientNodeItem : INotifyPropertyChanged
 
     public string DisplayLatency =>
         IsMaintenance ? "维护中"
+        : !IsAvailable ? "暂不可用"
         : EffectiveLatency.HasValue ? $"{EffectiveLatency.Value} ms"
         : "-- ms";
 
     public Brush LatencyBrush =>
-        IsMaintenance ? new SolidColorBrush(Color.FromRgb(217, 119, 6))
+        !IsAvailable ? new SolidColorBrush(Color.FromRgb(217, 119, 6))
         : (EffectiveLatency ?? 0) > 250 ? new SolidColorBrush(Color.FromRgb(217, 119, 6))
         : new SolidColorBrush(Color.FromRgb(36, 159, 70));
 
@@ -93,7 +99,7 @@ public sealed class ClientNodeItem : INotifyPropertyChanged
             : new SolidColorBrush(Color.FromRgb(244, 244, 248));
 
     public string SubMetaText =>
-        IsMaintenance ? "正在维护" : $"在线 · 负载 {CurrentLoad}%";
+        IsMaintenance ? "正在维护" : !IsAvailable ? "已离线" : $"在线 · 负载 {CurrentLoad}%";
 
     // Crisp vector flag rendering helpers (avoids missing Windows flag emoji)
     public Visibility JapanCircleVisibility =>

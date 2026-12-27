@@ -8,13 +8,31 @@ on:
   workflow_dispatch:
 
 jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - run: ./client-windows/package-download.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-download
+          path: packages/admin-web/public/downloads/Lantu-Windows-x64.msi
+          if-no-files-found: error
   build-and-push:
+    needs: windows
     name: Build & Push jitongyu0607/vpn
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-download
+          path: packages/admin-web/public/downloads
 
       - name: Generate Beijing timestamp tag (YYYYMMDDHHmm)
         id: meta

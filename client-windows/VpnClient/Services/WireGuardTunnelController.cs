@@ -19,12 +19,34 @@ public sealed class EgressStatusReport
 
 /// <summary>
 /// Manages Windows WireGuard Tunnel lifecycle (via Official WireGuard for Windows wireguard.exe
-/// tunnel service when installed, or verified sandbox mode when running on dev machines without driver),
+/// tunnel service with handshake verification),
 /// latency testing, dynamic DNS endpoint resolution, IPv4 egress check, and IPv6 leak protection.
 /// </summary>
 public sealed class WireGuardTunnelController
 {
-    private const string TunnelName = "WgMultiNodeTunnel";
+    private const string TunnelName = "WgDesk";
+    private static string? ServiceCommand() => Microsoft.Win32.Registry.GetValue(
+        @"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\WireGuardTunnel$WgDesk",
+        "ImagePath", null) as string;
+
+    internal static bool HasPreviousService()
+    {
+        var command = ServiceCommand();
+        if (command == null) return false;
+        var config = Path.Combine(TunnelDir, TunnelName + ".conf");
+        return CandidateWireGuardPaths.Any(exe =>
+            new[] { config, $"\"{config}\"" }.Any(arg =>
+                command.Equals($"\"{exe}\" /tunnelservice {arg}", StringComparison.OrdinalIgnoreCase) ||
+                command.Equals($"{exe} /tunnelservice {arg}", StringComparison.OrdinalIgnoreCase)));
+    }
+
+    internal async Task RemovePreviousServiceAsync()
+    {
+        if (!HasPreviousService()) throw new InvalidOperationException("连接状态已改变，请重新检查。");
+        ClientLog.Write("tunnel.previous.cleanup");
+        IsUsingNativeService = true;
+        await DisconnectAsync();
+    }
     private const string FirewallRuleName = "WgMultiNodeVpn_BlockUntunneledIPv6";
 
     private static readonly string TunnelDir = Path.Combine(
@@ -85,14 +107,16 @@ public sealed class WireGuardTunnelController
             var sw = Stopwatch.StartNew();
             var reply = await ping.SendPingAsync(addresses[0], 1800);
             sw.Stop();
+            ClientLog.Write("network.ping", detail: reply.Status.ToString(), ms: sw.ElapsedMilliseconds);
             if (reply.Status == IPStatus.Success)
             {
                 return (int)Math.Max(1, reply.RoundtripTime);
             }
             return node.LatencyMs;
         }
-        catch
+        catch (Exception error)
         {
+            ClientLog.Write("network.ping.failed", error, level: "WARN");
             return node.LatencyMs;
         }
     }
@@ -117,10 +141,11 @@ public sealed class WireGuardTunnelController
         bool blockUntunneledIpv6,
         string routingMode = "global")
     {
-        if (IsTunnelActive)
-        {
-            await DisconnectAsync();
-        }
+        if (!node.IsAvailable) throw new InvalidOperationException(node.UnavailableMessage);
+        var wgExe = FindWireGuardExe() ?? throw new InvalidOperationException("未安装 WireGuard，请先安装后重试。");
+        var wgCli = Path.Combine(Path.GetDirectoryName(wgExe)!, "wg.exe");
+        if (!File.Exists(wgCli))
+            throw new InvalidOperationException("WireGuard 组件不完整，请修复安装后重试。");
 
         // Re-resolve domain DNS dynamically so server migrations via DNS updates take immediate effect
         string resolvedEndpoint = bundle.Endpoint;
@@ -135,16 +160,27 @@ public sealed class WireGuardTunnelController
                     resolvedEndpoint = $"{ipv4}:{node.WgPort}";
                 }
             }
-            catch
+            catch (Exception error)
             {
+                ClientLog.Write("network.dns.fallback", error, level: "WARN");
                 // Keep domain:port so WireGuard resolves directly
             }
         }
 
-        var wgExe = FindWireGuardExe();
-        bool canRunRealTunnel = wgExe != null && !node.Host.EndsWith(".example.com", StringComparison.OrdinalIgnoreCase);
-
-        if (canRunRealTunnel && wgExe != null)
+        using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
+        if (!new System.Security.Principal.WindowsPrincipal(identity).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator))
+            throw new InvalidOperationException("请退出客户端，右键选择“以管理员身份运行”。");
+        if (IsTunnelActive) await DisconnectAsync();
+        if (AdapterUp() || ServiceCommand() != null)
+            throw new InvalidOperationException("系统中已有同名连接，请确认原连接状态后再试。");
+        using var current = Process.GetCurrentProcess();
+        foreach (var other in Process.GetProcessesByName(current.ProcessName))
+        {
+            using (other)
+                if (other.Id != current.Id && other.SessionId == current.SessionId)
+                    throw new InvalidOperationException("请先退出其他版本的 WgVpnClient，再点击连接。");
+        }
+        try
         {
             Directory.CreateDirectory(TunnelDir);
             var confPath = Path.Combine(TunnelDir, $"{TunnelName}.conf");
@@ -173,20 +209,25 @@ public sealed class WireGuardTunnelController
             await File.WriteAllTextAsync(confPath, sb.ToString(), Encoding.ASCII);
             sb.Clear();
 
-            RunElevatedCommand(wgExe, $"/installtunnelservice \"{confPath}\"");
+            await Task.Run(() => RunTunnelCommand(wgExe, $"/installtunnelservice \"{confPath}\""));
+            IsUsingNativeService = true;
 
             if (!bundle.Ipv6Supported && blockUntunneledIpv6)
             {
                 ApplyIpv6LeakFirewallBlock(enable: true);
             }
 
-            IsUsingNativeService = true;
+            await WaitForHandshakeAsync(wgCli, bundle.ServerPublicKey);
         }
-        else
+        catch (Exception error)
         {
-            // Simulated / Dev verification mode (when wireguard.exe is absent or testing against *.example.com mock nodes)
-            await Task.Delay(250);
-            IsUsingNativeService = false;
+            ClientLog.Write("tunnel.setup.failed", error);
+            if (IsUsingNativeService || HasPreviousService())
+            {
+                IsUsingNativeService = true;
+                await DisconnectAsync();
+            }
+            throw;
         }
 
         ActiveNode = node;
@@ -194,19 +235,64 @@ public sealed class WireGuardTunnelController
         IsTunnelActive = true;
     }
 
+    public static bool AdapterUp() => NetworkInterface.GetAllNetworkInterfaces().Any(n =>
+        n.Name.Equals(TunnelName, StringComparison.OrdinalIgnoreCase) && n.OperationalStatus == OperationalStatus.Up);
+
+    private static async Task WaitForHandshakeAsync(string cli, string peer)
+    {
+        var timer = Stopwatch.StartNew();
+        while (timer.Elapsed < TimeSpan.FromSeconds(25))
+        {
+            await Task.Delay(750);
+            if (!AdapterUp()) continue;
+            using var proc = Process.Start(new ProcessStartInfo(cli, $"show {TunnelName} latest-handshakes")
+            {
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true
+            }) ?? throw new InvalidOperationException("无法运行 wg.exe");
+            var output = proc.StandardOutput.ReadToEndAsync();
+            using var timeout = new CancellationTokenSource(3000);
+            try { await proc.WaitForExitAsync(timeout.Token); }
+            catch (OperationCanceledException) { proc.Kill(); throw new TimeoutException("读取握手状态超时"); }
+            if (proc.ExitCode != 0)
+            {
+                ClientLog.Write("handshake.query.failed", exit: proc.ExitCode, level: "WARN");
+                continue;
+            }
+            foreach (var line in (await output).Split('\n'))
+            {
+                var fields = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+                if (fields.Length == 2 && fields[0] == peer && long.TryParse(fields[1], out var ts) && ts > 0)
+                {
+                    ClientLog.Write("handshake.ok", ms: timer.ElapsedMilliseconds);
+                    return;
+                }
+            }
+        }
+        ClientLog.Write("handshake.timeout", ms: timer.ElapsedMilliseconds, detail: AdapterUp() ? "adapter_up" : "adapter_down", level: "ERROR");
+        throw new TimeoutException(AdapterUp()
+            ? "网卡已启动，但节点未握手。请检查设备公钥同步和 UDP 端口。"
+            : "Windows 未能启动 WgDesk 虚拟网卡，请查看 WireGuard 日志。");
+    }
+
     public async Task DisconnectAsync()
     {
+        ClientLog.Write("tunnel.cleanup.start");
         var wgExe = FindWireGuardExe();
         if (IsUsingNativeService && wgExe != null)
         {
             try
             {
-                RunElevatedCommand(wgExe, $"/uninstalltunnelservice {TunnelName}");
+                if (HasPreviousService())
+                    await Task.Run(() => RunTunnelCommand(wgExe, $"/uninstalltunnelservice {TunnelName}"));
             }
-            catch
+            catch (Exception error)
             {
-                // Ignore if service already stopped
+                ClientLog.Write("tunnel.uninstall.failed", error, level: "WARN");
             }
+            for (int i = 0; i < 50 && (AdapterUp() || ServiceCommand() != null); i++)
+                await Task.Delay(100);
+            if (AdapterUp() || ServiceCommand() != null)
+                throw new InvalidOperationException("原连接尚未关闭，请稍后重试。");
             ApplyIpv6LeakFirewallBlock(enable: false);
         }
 
@@ -219,9 +305,9 @@ public sealed class WireGuardTunnelController
                 File.WriteAllBytes(confPath, new byte[64]);
                 File.Delete(confPath);
             }
-            catch
+            catch (Exception error)
             {
-                // Best effort wipe
+                ClientLog.Write("tunnel.config_cleanup.failed", error);
             }
         }
 
@@ -230,6 +316,7 @@ public sealed class WireGuardTunnelController
         IsUsingNativeService = false;
         ActiveNode = null;
         ActiveConfig = null;
+        ClientLog.Write("tunnel.cleanup.end");
     }
 
     public async Task<EgressStatusReport> DetectEgressAndIpv6LeakAsync(VpnApiClient apiClient, bool blockUntunneledIpv6)
@@ -237,17 +324,9 @@ public sealed class WireGuardTunnelController
         var report = new EgressStatusReport();
 
         // 1. IPv4 Egress Detection
-        if (IsTunnelActive && !IsUsingNativeService && ActiveNode != null && !string.IsNullOrWhiteSpace(ActiveNode.EgressIpv4))
-        {
-            // In local mock cluster verification mode, reflect connected node's public IPv4
-            report.PublicIpv4 = $"{ActiveNode.EgressIpv4} ({ActiveNode.Region})";
-        }
-        else
-        {
-            string? externalIpv4 = await TryFetchStringAsync("https://api4.ipify.org");
-            externalIpv4 ??= await apiClient.CheckControlPlaneSeenIpAsync();
-            report.PublicIpv4 = externalIpv4 ?? "未检测到公网 IPv4";
-        }
+        string? externalIpv4 = await TryFetchStringAsync("https://api4.ipify.org");
+        externalIpv4 ??= await apiClient.CheckControlPlaneSeenIpAsync();
+        report.PublicIpv4 = externalIpv4 ?? "未检测到公网 IPv4";
 
         // 2. IPv6 Leak Detection & Protection Status
         if (!IsTunnelActive || ActiveConfig == null)
@@ -260,7 +339,7 @@ public sealed class WireGuardTunnelController
         if (ActiveConfig.Ipv6Supported)
         {
             report.Ipv6LeakDetected = false;
-            report.Ipv6Notice = "节点已启用 IPv6 双栈全局路由 (::/0)";
+            report.Ipv6Notice = "当前线路支持 IPv6";
             return report;
         }
 
@@ -285,7 +364,7 @@ public sealed class WireGuardTunnelController
         {
             report.PublicIpv6 = leakedIpv6;
             report.Ipv6LeakDetected = true;
-            report.Ipv6Notice = $"警告：检测到 IPv6 流量直连暴露 ({leakedIpv6})，建议开启 IPv6 阻断！";
+            report.Ipv6Notice = "检测到 IPv6 直连，请开启防泄漏保护。";
         }
         else
         {
@@ -323,9 +402,9 @@ public sealed class WireGuardTunnelController
                 }
             }
         }
-        catch
+        catch (Exception error)
         {
-            // Ignore NIC enumeration issues
+            ClientLog.Write("network.interfaces.failed", error, level: "WARN");
         }
         return false;
     }
@@ -337,8 +416,9 @@ public sealed class WireGuardTunnelController
             var s = await _ipProbeClient.GetStringAsync(url);
             return s.Trim();
         }
-        catch
+        catch (Exception error)
         {
+            ClientLog.Write(url.Contains("api6.") ? "probe.ipv6.failed" : "probe.ipv4.failed", error, level: "WARN");
             return null;
         }
     }
@@ -349,33 +429,45 @@ public sealed class WireGuardTunnelController
         {
             if (enable)
             {
-                RunElevatedCommand("netsh",
+                RunTunnelCommand(Path.Combine(Environment.SystemDirectory, "netsh.exe"),
                     $"advfirewall firewall add rule name=\"{FirewallRuleName}\" dir=out action=block protocol=any remoteip=2000::/3");
             }
             else
             {
-                RunElevatedCommand("netsh",
+                RunTunnelCommand(Path.Combine(Environment.SystemDirectory, "netsh.exe"),
                     $"advfirewall firewall delete rule name=\"{FirewallRuleName}\"");
             }
         }
-        catch
+        catch (Exception error)
         {
-            // Non-admin fallback handled via UI leak warning
+            ClientLog.Write(enable ? "firewall.enable.failed" : "firewall.remove.failed", error);
         }
     }
 
-    private static void RunElevatedCommand(string fileName, string arguments)
+    private static void RunTunnelCommand(string fileName, string arguments)
     {
+        var operation = arguments.StartsWith("/install", StringComparison.Ordinal) ? "service.install" :
+            arguments.StartsWith("/uninstall", StringComparison.Ordinal) ? "service.uninstall" :
+            arguments.Contains("add rule") ? "firewall.add" : "firewall.remove";
+        var timer = Stopwatch.StartNew();
+        ClientLog.Write(operation + ".start");
         var psi = new ProcessStartInfo
         {
             FileName = fileName,
             Arguments = arguments,
-            UseShellExecute = true,
-            Verb = "runas",
+            UseShellExecute = false,
             CreateNoWindow = true,
             WindowStyle = ProcessWindowStyle.Hidden
         };
         using var proc = Process.Start(psi);
-        proc?.WaitForExit(10_000);
+        if (proc == null || !proc.WaitForExit(30000))
+        {
+            ClientLog.Write(operation + ".timeout", ms: timer.ElapsedMilliseconds, level: "ERROR");
+            throw new TimeoutException($"{Path.GetFileName(fileName)} 执行超时");
+        }
+        ClientLog.Write(operation + ".exit", ms: timer.ElapsedMilliseconds, exit: proc.ExitCode,
+            level: proc.ExitCode == 0 ? "INFO" : "ERROR");
+        if (proc.ExitCode != 0)
+            throw new InvalidOperationException($"{Path.GetFileName(fileName)} 执行失败，退出码 {proc.ExitCode}，请检查 WireGuard 日志。");
     }
 }
